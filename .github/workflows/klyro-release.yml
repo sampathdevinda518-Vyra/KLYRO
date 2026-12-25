@@ -58,6 +58,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
       - name: Inject GitHub update config
         env:
@@ -92,6 +93,7 @@ jobs:
           tag_name: ${{ needs.prepare.outputs.tag }}
           name: KLYRO ${{ needs.prepare.outputs.tag }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: KLYRO-v${{ needs.prepare.outputs.version }}.apk
 
   build-windows:
@@ -119,13 +121,25 @@ jobs:
         shell: bash
         run: npm ci || npm install
 
-      - name: Build & publish Windows installer to GitHub Release
+      - name: Build Windows installer and updater metadata
         working-directory: windows
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO_OWNER: ${{ needs.prepare.outputs.owner }}
           REPO_NAME: ${{ needs.prepare.outputs.repo }}
         run: |
           npm run build
-          npx electron-builder --win nsis --x64 --publish always -c.publish.provider=github -c.publish.owner="$REPO_OWNER" -c.publish.repo="$REPO_NAME"
+          npx electron-builder --win nsis --x64 --publish never -c.publish.provider=github -c.publish.owner="$REPO_OWNER" -c.publish.repo="$REPO_NAME"
+
+      - name: Upload Windows installer & latest.yml to GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: KLYRO ${{ needs.prepare.outputs.tag }}
+          fail_on_unmatched_files: false
+          files: |
+            windows/dist-electron-build/*.exe
+            windows/dist-electron-build/*.blockmap
+            windows/dist-electron-build/latest.yml
