@@ -32,5 +32,5 @@ portable:
   artifactName: "${productName}-Portable-${version}-${arch}.${ext}"
 publish:
   provider: github
-  owner: your-github-org
-  repo: klyro
+  owner: sampathdevinda518-Vyra
+  repo: KLYRO

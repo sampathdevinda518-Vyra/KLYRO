@@ -31,7 +31,7 @@ object AppUpdateManager {
      * and Windows installer releases. Replace with your public GitHub repo to
      * enable live zero-cost update checks for all users.
      */
-    const val GITHUB_REPO = "your-github-org/klyro"
+    const val GITHUB_REPO = "sampathdevinda518-Vyra/KLYRO"
 
     private val REPO_PATTERN = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
     private val ALLOWED_HOSTS = setOf("github.com", "objects.githubusercontent.com")
