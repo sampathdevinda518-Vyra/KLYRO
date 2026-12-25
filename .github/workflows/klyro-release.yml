@@ -73,6 +73,20 @@ jobs:
           mkdir -p app/src/main/assets
           printf '{\n  "githubRepo": "%s"\n}\n' "$FULL_REPO" > app/src/main/assets/update_config.json
 
+      - name: Restore Firebase google-services.json
+        env:
+          GOOGLE_SERVICES_SECRET: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_SECRET" ]; then
+            printf '%s' "$GOOGLE_SERVICES_SECRET" > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+          elif [ -f app/google-services.json ]; then
+            echo "Using app/google-services.json found in repository."
+          else
+            echo "::error::Missing app/google-services.json. Add its contents as a GitHub Actions secret named GOOGLE_SERVICES_JSON (Repo Settings -> Secrets and variables -> Actions -> New repository secret) so Google Sign-In and Firebase work in the APK."
+            exit 1
+          fi
+
       - name: Restore Android signing keystore
         env:
           KEYSTORE_SECRET: ${{ secrets.KEYSTORE_BASE64 }}
