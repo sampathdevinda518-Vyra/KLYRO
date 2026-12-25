@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">KLYRO</string>
+    <string name="tagline">Private, real-time messaging. Zero ads.</string>
+    <string name="sign_in_google">Continue with Google</string>
+    <string name="sign_out">Log Out</string>
+    <string name="chats_title">Messages</string>
+    <string name="search_username_placeholder">Search exact @username…</string>
+    <string name="message_placeholder">Message…</string>
+    <string name="settings_title">Profile &amp; Settings</string>
+    <string name="visual_mode_title">Visual &amp; Performance Mode</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "KLYRO",
+  "description": "Fast, zero-ad real-time direct messaging app with text chat, voice notes, compressed photo sharing, unique @username lookup, and Cloud Firestore sync.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

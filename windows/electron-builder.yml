@@ -1,0 +1,36 @@
+appId: com.aistudio.wyze.desktop
+productName: KLYRO
+copyright: Copyright © 2026 KLYRO
+directories:
+  output: dist-electron-build
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.png
+  - update-config.json
+  - package.json
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: build/icon.png
+nsis:
+  artifactName: "${productName}-Setup-${version}-${arch}.${ext}"
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: KLYRO
+  uninstallDisplayName: KLYRO Desktop
+portable:
+  artifactName: "${productName}-Portable-${version}-${arch}.${ext}"
+publish:
+  provider: github
+  owner: your-github-org
+  repo: klyro

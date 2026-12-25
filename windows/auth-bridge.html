@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com https://*.firebaseapp.com https://securetoken.googleapis.com https://identitytoolkit.googleapis.com; frame-src https://*.firebaseapp.com https://accounts.google.com; object-src 'none'; base-uri 'self';"
+    />
+    <title>WYZE Desktop — Sign In</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        background: radial-gradient(circle at 20% 15%, rgba(239, 68, 68, 0.22), transparent 55%),
+          radial-gradient(circle at 80% 85%, rgba(220, 38, 38, 0.16), transparent 55%),
+          #09090b;
+        color: #f4f4f5;
+        font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      }
+      .card {
+        width: 100%;
+        max-width: 410px;
+        padding: 36px 28px;
+        border-radius: 24px;
+        background: rgba(18, 18, 20, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        text-align: center;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      }
+      h1 {
+        margin: 0;
+        font-size: 28px;
+        font-weight: 800;
+        letter-spacing: 0.18em;
+      }
+      p {
+        margin: 10px 0 22px;
+        font-size: 14px;
+        line-height: 1.5;
+        color: #a1a1aa;
+      }
+      button {
+        width: 100%;
+        height: 48px;
+        border: none;
+        border-radius: 12px;
+        background: #ef4444;
+        color: #fff;
+        font-size: 15px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.16s;
+      }
+      button:hover:not(:disabled) { background: #dc2626; }
+      button:disabled { opacity: 0.55; cursor: not-allowed; }
+      .status {
+        margin-top: 16px;
+        font-size: 13px;
+        color: #fca5a5;
+        min-height: 18px;
+        word-break: break-word;
+      }
+      .status.ok { color: #4ade80; }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <h1>WYZE</h1>
+      <p id="subtitle">Complete your Google Sign-In here to connect WYZE Desktop.</p>
+      <button id="signin-btn" type="button">Continue with Google</button>
+      <div id="status" class="status"></div>
+    </div>
+    <script type="module" src="/src/authBridge.ts"></script>
+  </body>
+</html>

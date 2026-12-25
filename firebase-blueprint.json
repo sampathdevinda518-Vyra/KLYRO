@@ -1,0 +1,151 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile storing PII such as email alongside username metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "username": { "type": "string", "description": "Unique lowercase handle matching ^[a-z0-9_]{3,24}$." },
+        "displayName": { "type": "string", "description": "User display name (1-50 chars)." },
+        "email": { "type": "string", "description": "Optional Google account email (private PII)." },
+        "photoUrl": { "type": "string", "description": "Optional 200x200 compressed JPEG base64 Data URL (max 80000 chars)." },
+        "avatarInitials": { "type": "string", "description": "1-3 uppercase avatar initials." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set once via FieldValue.serverTimestamp()." },
+        "lastSeen": { "type": "string", "format": "date-time", "description": "Last active timestamp set via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "username", "displayName", "avatarInitials", "createdAt", "lastSeen"]
+    },
+    "DirectoryEntry": {
+      "title": "DirectoryEntry",
+      "description": "Public non-PII @username directory entry enabling exact username search without exposing email.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "username": { "type": "string", "description": "Lowercase @username matching the document ID." },
+        "displayName": { "type": "string", "description": "User display name (1-50 chars)." },
+        "photoUrl": { "type": "string", "description": "Optional 200x200 compressed JPEG base64 Data URL (max 80000 chars)." },
+        "avatarInitials": { "type": "string", "description": "1-3 uppercase avatar initials." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Immutable creation server timestamp." },
+        "lastSeen": { "type": "string", "format": "date-time", "description": "Last active server timestamp." }
+      },
+      "required": ["userId", "username", "displayName", "avatarInitials", "createdAt", "lastSeen"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "1-on-1 direct messaging thread between two users keyed deterministically by sorted UIDs joined with underscore.",
+      "type": "object",
+      "properties": {
+        "participantUids": { "type": "array", "description": "Two sorted participant UIDs [userA, userB]." },
+        "userA": { "type": "string", "description": "Lexicographically smaller UID." },
+        "userB": { "type": "string", "description": "Lexicographically larger UID." },
+        "displayNameA": { "type": "string" },
+        "displayNameB": { "type": "string" },
+        "usernameA": { "type": "string" },
+        "usernameB": { "type": "string" },
+        "initialsA": { "type": "string" },
+        "initialsB": { "type": "string" },
+        "photoUrlA": { "type": "string", "description": "Optional compressed JPEG Data URL for userA." },
+        "photoUrlB": { "type": "string", "description": "Optional compressed JPEG Data URL for userB." },
+        "lastMessagePreview": { "type": "string", "description": "Short preview text up to 160 chars." },
+        "lastMessageType": { "type": "string", "enum": ["NONE", "TEXT", "VOICE", "IMAGE", "VIDEO"] },
+        "lastMessageSenderId": { "type": "string" },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "participantUids", "userA", "userB",
+        "displayNameA", "displayNameB", "usernameA", "usernameB",
+        "initialsA", "initialsB", "lastMessagePreview", "lastMessageType",
+        "lastMessageSenderId", "lastMessageAt", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Direct message inside a conversation supporting text, compressed base64 photo, or compressed base64 voice note.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string" },
+        "senderUsername": { "type": "string" },
+        "participantUids": { "type": "array", "description": "Denormalized pair of participant UIDs matching parent conversation." },
+        "type": { "type": "string", "enum": ["TEXT", "VOICE", "IMAGE", "VIDEO"] },
+        "text": { "type": "string", "description": "Optional text body or caption (max 2000 chars)." },
+        "imageUrl": { "type": "string", "description": "Optional free cloud HTTPS image URL (max 500 chars)." },
+        "imageBase64": { "type": "string", "description": "Optional compressed JPEG base64 fallback payload (max 450000 chars)." },
+        "imageMime": { "type": "string", "description": "Optional image MIME type (e.g. image/jpeg)." },
+        "videoUrl": { "type": "string", "description": "Optional free cloud HTTPS video URL (max 500 chars)." },
+        "videoMime": { "type": "string", "description": "Optional video MIME type (e.g. video/mp4)." },
+        "videoDurationMs": { "type": "integer", "description": "Optional video duration in milliseconds (0-600000)." },
+        "audioBase64": { "type": "string", "description": "Optional compressed AAC/M4A voice note base64 payload (max 450000 chars)." },
+        "audioDurationMs": { "type": "integer", "description": "Optional voice note duration in milliseconds (0-180000)." },
+        "waveform": { "type": "array", "description": "Optional normalized amplitude bar heights (max 64 items)." },
+        "readBy": { "type": "array", "description": "UIDs that have read the message (1-2 items)." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderUsername", "participantUids", "type", "readBy", "createdAt"]
+    },
+    "UserPresence": {
+      "title": "UserPresence",
+      "description": "Non-PII real-time online and last seen presence document readable by authenticated peers via exact document ID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "isOnline": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "isOnline", "lastSeen"]
+    },
+    "Story": {
+      "title": "Story",
+      "description": "24-hour disappearing text, image, or video status visible to authenticated WYZE users.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string" },
+        "authorUsername": { "type": "string" },
+        "authorDisplayName": { "type": "string" },
+        "authorInitials": { "type": "string" },
+        "authorPhotoUrl": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["TEXT", "IMAGE", "VIDEO"] },
+        "text": { "type": "string" },
+        "bgColorHex": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "imageBase64": { "type": "string" },
+        "imageMime": { "type": "string" },
+        "videoUrl": { "type": "string" },
+        "videoMime": { "type": "string" },
+        "videoDurationMs": { "type": "integer" },
+        "viewerUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorId", "authorUsername", "authorDisplayName", "authorInitials", "mediaType", "viewerUids", "createdAt", "expiresAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profiles accessible only by the owner."
+    },
+    "/directory/{username}": {
+      "schema": { "$ref": "#/entities/DirectoryEntry" },
+      "description": "Exact-match @username directory with no PII."
+    },
+    "/presence/{userId}": {
+      "schema": { "$ref": "#/entities/UserPresence" },
+      "description": "Owner-writable non-PII online/lastSeen document with exact get access for signed-in users and list disabled."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "1-on-1 direct message thread metadata scoped to participantUids."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Messages subcollection scoped by denormalized participantUids."
+    },
+    "/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "24-hour disappearing stories with owner-only delete and view tracking."
+    }
+  }
+}

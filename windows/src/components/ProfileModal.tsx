@@ -1,0 +1,229 @@
+import React, { useState } from "react";
+import { Calendar, Mail, MessageCircle, Users, X } from "lucide-react";
+import { Avatar } from "./Avatar";
+import {
+  formatMemberSince,
+  formatPresenceLabel,
+  isEffectivelyOnline,
+  type UserPresence,
+  type ViewedUserProfile
+} from "../types";
+
+interface ProfileModalProps {
+  profile: ViewedUserProfile;
+  presence?: UserPresence;
+  nowMs: number;
+  mutualFriendsCount?: number;
+  pendingFriendRequestsCount?: number;
+  onOpenFriends?: () => void;
+  onMessage?: () => void;
+  onClose: () => void;
+}
+
+export const ProfileModal: React.FC<ProfileModalProps> = ({
+  profile,
+  presence,
+  nowMs,
+  mutualFriendsCount = 0,
+  pendingFriendRequestsCount = 0,
+  onOpenFriends,
+  onMessage,
+  onClose
+}) => {
+  const [zoomPhoto, setZoomPhoto] = useState(false);
+  const online = isEffectivelyOnline(presence, nowMs);
+  const presenceLabel = profile.isMe
+    ? "Online (You)"
+    : presence
+      ? formatPresenceLabel(presence, nowMs)
+      : "Offline";
+
+  const safePhoto =
+    profile.photoUrl &&
+    (profile.photoUrl.startsWith("data:image/") || profile.photoUrl.startsWith("https://"))
+      ? profile.photoUrl
+      : undefined;
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal-card profile-modal-card"
+        onClick={(e) => e.stopPropagation()}
+        style={{ maxWidth: 380, alignItems: "center", textAlign: "center" }}
+      >
+        <div
+          style={{
+            width: "100%",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center"
+          }}
+        >
+          <span style={{ fontSize: 13, fontWeight: 600, color: "#A1A1AA" }}>Profile</span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onClose}
+            aria-label="Close profile"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <button
+          type="button"
+          className="profile-avatar-btn"
+          onClick={() => safePhoto && setZoomPhoto(true)}
+          style={{ cursor: safePhoto ? "zoom-in" : "default" }}
+          aria-label={safePhoto ? "View profile photo full size" : profile.displayName}
+        >
+          <Avatar
+            initials={profile.avatarInitials}
+            photoUrl={profile.photoUrl}
+            size={104}
+            accent
+            showOnlineDot={!profile.isMe}
+            isOnline={online}
+          />
+        </button>
+
+        <div>
+          <h2 style={{ margin: 0, fontSize: 21, fontWeight: 700 }}>{profile.displayName}</h2>
+          <div style={{ fontSize: 14, color: "#FCA5A5", marginTop: 3 }}>@{profile.username}</div>
+        </div>
+
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "6px 12px",
+            borderRadius: 999,
+            background: online || profile.isMe ? "rgba(34,197,94,0.14)" : "rgba(255,255,255,0.06)",
+            border: `1px solid ${online || profile.isMe ? "rgba(34,197,94,0.35)" : "rgba(255,255,255,0.08)"}`,
+            color: online || profile.isMe ? "#4ADE80" : "#A1A1AA",
+            fontSize: 12.5,
+            fontWeight: 500
+          }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              background: online || profile.isMe ? "#22C55E" : "#71717A"
+            }}
+          />
+          {presenceLabel}
+        </div>
+
+        <div
+          style={{
+            width: "100%",
+            display: "flex",
+            flexDirection: "column",
+            gap: 8,
+            padding: "12px 14px",
+            borderRadius: 14,
+            background: "rgba(255,255,255,0.03)",
+            border: "1px solid var(--border)",
+            color: "#A1A1AA",
+            fontSize: 12.5
+          }}
+        >
+          {profile.isMe && profile.email && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 7, wordBreak: "break-all" }}>
+              <Mail size={14} color="#FCA5A5" style={{ flexShrink: 0 }} />
+              <span style={{ color: "#F4F4F5" }}>{profile.email}</span>
+            </div>
+          )}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
+            <Calendar size={14} color="#FCA5A5" />
+            <span>{formatMemberSince(profile.createdAt)}</span>
+          </div>
+        </div>
+
+        {profile.isMe && onOpenFriends && (
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{ width: "100%", justifyContent: "space-between", padding: "0 16px" }}
+            onClick={() => {
+              onClose();
+              onOpenFriends();
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+              <Users size={17} color="#FCA5A5" />
+              <span>Friends &amp; Requests ({mutualFriendsCount})</span>
+            </span>
+            {pendingFriendRequestsCount > 0 && (
+              <span
+                style={{
+                  minWidth: 22,
+                  height: 22,
+                  padding: "0 7px",
+                  borderRadius: 999,
+                  background: "#EF4444",
+                  color: "#fff",
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center"
+                }}
+              >
+                {pendingFriendRequestsCount > 99 ? "99+" : pendingFriendRequestsCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {!profile.isMe && profile.canStartChat && onMessage && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ width: "100%" }}
+            onClick={() => {
+              onClose();
+              onMessage();
+            }}
+          >
+            <MessageCircle size={17} />
+            Message @{profile.username}
+          </button>
+        )}
+      </div>
+
+      {zoomPhoto && safePhoto && (
+        <div
+          className="modal-backdrop"
+          style={{ background: "rgba(0,0,0,0.94)", zIndex: 80 }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setZoomPhoto(false);
+          }}
+        >
+          <img
+            src={safePhoto}
+            alt={profile.displayName}
+            style={{ maxWidth: "88vw", maxHeight: "88vh", borderRadius: 16 }}
+            onClick={(e) => e.stopPropagation()}
+          />
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ position: "fixed", top: 18, right: 18, background: "rgba(0,0,0,0.65)" }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setZoomPhoto(false);
+            }}
+            aria-label="Close photo"
+          >
+            <X size={22} color="#fff" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
