@@ -70,7 +70,81 @@ function readConfiguredGithubRepo(): { owner: string; repo: string } | null {
   }
 }
 
-function configureAutoUpdater(): void {
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").map((n) => parseInt(n.replace(/\D/g, ""), 10) || 0);
+  const pb = b.split(".").map((n) => parseInt(n.replace(/\D/g, ""), 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va !== vb) return va - vb;
+  }
+  return 0;
+}
+
+function cleanWindowsReleaseVersion(tag: string): string {
+  return tag
+    .trim()
+    .replace(/^windows-v/i, "")
+    .replace(/^windows-/i, "")
+    .replace(/^v/i, "")
+    .trim();
+}
+
+async function resolveLatestWindowsFeedUrl(): Promise<string | null> {
+  const configured = readConfiguredGithubRepo();
+  if (!configured) return null;
+  try {
+    const apiUrl = `https://api.github.com/repos/${configured.owner}/${configured.repo}/releases?per_page=15`;
+    const res = await fetch(apiUrl, {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": `KLYRO-Desktop/${app.getVersion()}`
+      }
+    });
+    if (!res.ok) return null;
+    const releases = (await res.json()) as Array<{
+      draft?: boolean;
+      prerelease?: boolean;
+      tag_name?: string;
+      assets?: Array<{ name?: string }>;
+    }>;
+
+    let bestTag: string | null = null;
+    let bestVersion = "";
+    for (const rel of releases) {
+      if (rel.draft || rel.prerelease) continue;
+      const tag = String(rel.tag_name ?? "").trim();
+      if (!tag || /^android-/i.test(tag)) continue;
+      const hasLatestYml = (rel.assets ?? []).some(
+        (asset) => String(asset?.name ?? "").toLowerCase() === "latest.yml"
+      );
+      if (!hasLatestYml) continue;
+      const ver = cleanWindowsReleaseVersion(tag);
+      if (!ver) continue;
+      if (!bestTag || compareSemver(ver, bestVersion) > 0) {
+        bestTag = tag;
+        bestVersion = ver;
+      }
+    }
+    if (!bestTag) return null;
+    return `https://github.com/${configured.owner}/${configured.repo}/releases/download/${bestTag}/`;
+  } catch {
+    return null;
+  }
+}
+
+let autoUpdaterListenersBound = false;
+
+async function prepareWindowsAutoUpdaterFeed(): Promise<void> {
+  const feedUrl = await resolveLatestWindowsFeedUrl();
+  if (feedUrl) {
+    autoUpdater.setFeedURL({
+      provider: "generic",
+      url: feedUrl
+    });
+    return;
+  }
   const configured = readConfiguredGithubRepo();
   if (configured) {
     autoUpdater.setFeedURL({
@@ -79,6 +153,11 @@ function configureAutoUpdater(): void {
       repo: configured.repo
     });
   }
+}
+
+function configureAutoUpdater(): void {
+  if (autoUpdaterListenersBound) return;
+  autoUpdaterListenersBound = true;
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
 
@@ -360,6 +439,7 @@ function registerIpc(): void {
         currentVersion: app.getVersion(),
         message: "Checking for updates…"
       });
+      await prepareWindowsAutoUpdaterFeed();
       await autoUpdater.checkForUpdates();
       return latestUpdateState;
     } catch (err) {
@@ -434,9 +514,11 @@ app.whenReady().then(() => {
 
   if (app.isPackaged) {
     configureAutoUpdater();
-    autoUpdater.checkForUpdates().catch(() => {
-      // Safe no-op when offline or repo not yet published
-    });
+    prepareWindowsAutoUpdaterFeed()
+      .then(() => autoUpdater.checkForUpdates())
+      .catch(() => {
+        // Safe no-op when offline or repo not yet published
+      });
   }
 
   app.on("activate", () => {

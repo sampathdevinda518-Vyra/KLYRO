@@ -126,18 +126,29 @@ fun AuthScreen(
             }
 
             if (errorMessage != null) {
-                Text(
-                    text = errorMessage!!,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CrimsonSoft,
-                    textAlign = TextAlign.Center
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CrimsonContainer.copy(alpha = 0.55f))
+                        .border(1.dp, CrimsonPrimary.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                ) {
+                    Text(
+                        text = errorMessage!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CrimsonSoft,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             Spacer(Modifier.height(2.dp))
 
             Button(
                 onClick = {
+                    if (isLoading) return@Button
                     isLoading = true
                     errorMessage = null
                     onGoogleSignInClicked(
@@ -154,6 +165,7 @@ fun AuthScreen(
                         },
                         onAuthCancelled = {
                             isLoading = false
+                            errorMessage = "Sign-in cancelled. Tap Continue with Google to try again."
                         }
                     )
                 },

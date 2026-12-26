@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-cache-path
+        name="apk_updates_ext"
+        path="updates/" />
+    <cache-path
+        name="apk_updates_int"
+        path="updates/" />
+</paths>

@@ -56,6 +56,7 @@ import com.google.firebase.auth.auth
 class MainActivity : FragmentActivity() {
     private val pendingConversationId = mutableStateOf<String?>(null)
     private val pendingIsGroup = mutableStateOf(false)
+    private val pendingCallAction = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,9 +72,13 @@ class MainActivity : FragmentActivity() {
                     activity = this,
                     pendingConversationId = pendingConversationId.value,
                     pendingIsGroup = pendingIsGroup.value,
+                    pendingCallAction = pendingCallAction.value,
                     onPendingConversationConsumed = {
                         pendingConversationId.value = null
                         pendingIsGroup.value = false
+                    },
+                    onPendingCallActionConsumed = {
+                        pendingCallAction.value = null
                     }
                 )
             }
@@ -87,6 +92,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun handleNotificationIntent(intent: Intent?) {
+        val callAction = intent?.getStringExtra(WyzeNotificationHelper.EXTRA_CALL_ACTION)
+        if (!callAction.isNullOrBlank()) {
+            pendingCallAction.value = callAction
+        }
         val convId = intent?.getStringExtra(WyzeNotificationHelper.EXTRA_CONVERSATION_ID)
         if (!convId.isNullOrBlank()) {
             pendingIsGroup.value = intent.getBooleanExtra(WyzeNotificationHelper.EXTRA_IS_GROUP, false)
@@ -100,7 +109,9 @@ private fun WyzeRoot(
     activity: FragmentActivity,
     pendingConversationId: String?,
     pendingIsGroup: Boolean,
-    onPendingConversationConsumed: () -> Unit
+    pendingCallAction: String?,
+    onPendingConversationConsumed: () -> Unit,
+    onPendingCallActionConsumed: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -110,9 +121,13 @@ private fun WyzeRoot(
     val globalVisualMode by preferences.visualMode.collectAsStateWithLifecycle(initialValue = VisualMode.BALANCED)
     val appLockEnabled by preferences.appLockEnabled.collectAsStateWithLifecycle(initialValue = false)
     val messageSoundEnabled by preferences.messageSoundEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val callRingtoneEnabled by preferences.callRingtoneEnabled.collectAsStateWithLifecycle(initialValue = true)
 
     LaunchedEffect(messageSoundEnabled) {
         ActiveChatTracker.setMessageSoundEnabled(messageSoundEnabled)
+    }
+    LaunchedEffect(callRingtoneEnabled) {
+        ActiveChatTracker.setCallRingtoneEnabled(callRingtoneEnabled)
     }
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
@@ -240,7 +255,9 @@ private fun WyzeRoot(
                             callLogRepository = callLogRepo,
                             initialConversationId = pendingConversationId,
                             initialIsGroup = pendingIsGroup,
+                            incomingCallNotificationAction = pendingCallAction,
                             onInitialConversationConsumed = onPendingConversationConsumed,
+                            onIncomingCallNotificationActionConsumed = onPendingCallActionConsumed,
                             viewModel = vm,
                             onSignOut = {
                                 isLocked = false

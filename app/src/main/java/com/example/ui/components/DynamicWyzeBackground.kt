@@ -18,12 +18,12 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.example.model.VisualMode
-import com.example.ui.theme.CrimsonDeep
 import com.example.ui.theme.CrimsonPrimary
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurfaceElevated
 import kotlin.math.cos
@@ -31,11 +31,13 @@ import kotlin.math.sin
 
 val LocalVisualMode = compositionLocalOf { VisualMode.BALANCED }
 
+private val PitchBlack = Color(0xFF000000)
+private val CrimsonWaveBright = Color(0xFFD10B12)
+private val CrimsonWaveDeep = Color(0xFF5A0408)
+
 /**
- * Lightweight, GPU-friendly red-and-black cinematic ambient background.
- * - PERFORMANCE: flat obsidian #09090B with zero animation loops or radial glow overdraw.
- * - BALANCED: subtle static red/black radial gradient glow.
- * - APPEARANCE: gentle animated drifting crimson radial glows driven by drawBehind.
+ * Deep pitch-black (#000000) cinematic background with subtle drifting crimson silk waves
+ * inspired by the KLYRO 11.png chat theme.
  */
 @Composable
 fun DynamicWyzeBackground(
@@ -46,7 +48,7 @@ fun DynamicWyzeBackground(
 ) {
     when (mode) {
         VisualMode.PERFORMANCE -> {
-            Box(modifier = modifier.fillMaxSize().background(ObsidianBg)) {
+            Box(modifier = modifier.fillMaxSize().background(PitchBlack)) {
                 content()
             }
         }
@@ -55,22 +57,56 @@ fun DynamicWyzeBackground(
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .background(ObsidianBg)
+                    .background(PitchBlack)
                     .drawBehind {
-                        val topGlow = if (isPlaying) 0.22f else 0.14f
+                        val w = size.width
+                        val h = size.height
+
+                        // Subtle ambient dark-crimson glows matching 11.png edges
                         drawRect(
                             brush = Brush.radialGradient(
-                                colors = listOf(CrimsonDeep.copy(alpha = topGlow), Color.Transparent),
-                                center = Offset(size.width * 0.22f, size.height * 0.08f),
-                                radius = size.maxDimension * 0.62f
+                                colors = listOf(CrimsonWaveBright.copy(alpha = 0.24f), Color.Transparent),
+                                center = Offset(w * 0.14f, h * 0.04f),
+                                radius = size.maxDimension * 0.42f
                             )
                         )
                         drawRect(
                             brush = Brush.radialGradient(
-                                colors = listOf(CrimsonPrimary.copy(alpha = topGlow * 0.45f), Color.Transparent),
-                                center = Offset(size.width * 0.85f, size.height * 0.82f),
-                                radius = size.maxDimension * 0.55f
+                                colors = listOf(CrimsonWaveDeep.copy(alpha = 0.36f), Color.Transparent),
+                                center = Offset(w * 0.90f, h * 0.80f),
+                                radius = size.maxDimension * 0.50f
                             )
+                        )
+
+                        // Delicate crimson silk wave ribbons
+                        val topWave = Path().apply {
+                            moveTo(-w * 0.1f, h * 0.06f)
+                            cubicTo(w * 0.22f, h * 0.16f, w * 0.36f, -h * 0.02f, w * 0.65f, h * 0.09f)
+                        }
+                        drawPath(
+                            path = topWave,
+                            color = CrimsonWaveBright.copy(alpha = 0.26f),
+                            style = Stroke(width = 6.dp.toPx())
+                        )
+                        drawPath(
+                            path = topWave,
+                            color = Color(0xFFFF3A40).copy(alpha = 0.18f),
+                            style = Stroke(width = 1.6.dp.toPx())
+                        )
+
+                        val bottomWave = Path().apply {
+                            moveTo(w * 0.35f, h * 0.98f)
+                            cubicTo(w * 0.62f, h * 0.72f, w * 0.78f, h * 0.88f, w * 1.12f, h * 0.66f)
+                        }
+                        drawPath(
+                            path = bottomWave,
+                            color = CrimsonWaveDeep.copy(alpha = 0.42f),
+                            style = Stroke(width = 18.dp.toPx())
+                        )
+                        drawPath(
+                            path = bottomWave,
+                            color = CrimsonWaveBright.copy(alpha = 0.22f),
+                            style = Stroke(width = 2.dp.toPx())
                         )
                     }
             ) {
@@ -79,40 +115,77 @@ fun DynamicWyzeBackground(
         }
 
         VisualMode.APPEARANCE -> {
-            val transition = rememberInfiniteTransition(label = "wyze_bg_shift")
+            val transition = rememberInfiniteTransition(label = "klyro_silk_wave")
             val phase by transition.animateFloat(
                 initialValue = 0f,
                 targetValue = (Math.PI * 2).toFloat(),
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = if (isPlaying) 9000 else 14000, easing = LinearEasing),
+                    animation = tween(durationMillis = if (isPlaying) 9000 else 15000, easing = LinearEasing),
                     repeatMode = RepeatMode.Restart
                 ),
-                label = "wyze_bg_phase"
+                label = "klyro_wave_phase"
             )
             Box(
                 modifier = modifier
                     .fillMaxSize()
-                    .background(ObsidianBg)
+                    .background(PitchBlack)
                     .drawBehind {
-                        val cx1 = size.width * (0.28f + 0.16f * cos(phase))
-                        val cy1 = size.height * (0.14f + 0.10f * sin(phase))
-                        val cx2 = size.width * (0.76f - 0.18f * cos(phase * 0.85f))
-                        val cy2 = size.height * (0.72f + 0.12f * sin(phase * 0.85f))
-                        val alphaBoost = if (isPlaying) 0.34f else 0.22f
+                        val w = size.width
+                        val h = size.height
+                        val sway = sin(phase) * h * 0.03f
+                        val drift = cos(phase) * w * 0.05f
 
                         drawRect(
                             brush = Brush.radialGradient(
-                                colors = listOf(CrimsonPrimary.copy(alpha = alphaBoost), Color.Transparent),
-                                center = Offset(cx1, cy1),
-                                radius = size.maxDimension * 0.68f
+                                colors = listOf(CrimsonWaveBright.copy(alpha = 0.30f), Color.Transparent),
+                                center = Offset(w * 0.16f + drift, h * 0.05f + sway),
+                                radius = size.maxDimension * 0.46f
                             )
                         )
                         drawRect(
                             brush = Brush.radialGradient(
-                                colors = listOf(CrimsonDeep.copy(alpha = alphaBoost * 0.82f), Color.Transparent),
-                                center = Offset(cx2, cy2),
-                                radius = size.maxDimension * 0.64f
+                                colors = listOf(CrimsonWaveDeep.copy(alpha = 0.44f), Color.Transparent),
+                                center = Offset(w * 0.88f - drift, h * 0.78f - sway),
+                                radius = size.maxDimension * 0.54f
                             )
+                        )
+
+                        val topWave = Path().apply {
+                            moveTo(-w * 0.1f, h * 0.05f + sway)
+                            cubicTo(
+                                w * 0.22f + drift, h * 0.17f - sway,
+                                w * 0.40f, -h * 0.02f + sway,
+                                w * 0.72f, h * 0.10f - sway
+                            )
+                        }
+                        drawPath(
+                            path = topWave,
+                            color = CrimsonWaveBright.copy(alpha = 0.32f),
+                            style = Stroke(width = 8.dp.toPx())
+                        )
+                        drawPath(
+                            path = topWave,
+                            color = Color(0xFFFF4248).copy(alpha = 0.24f),
+                            style = Stroke(width = 1.8.dp.toPx())
+                        )
+
+                        val bottomWave = Path().apply {
+                            moveTo(w * 0.28f, h * 1.0f)
+                            cubicTo(
+                                w * 0.58f - drift, h * 0.72f + sway,
+                                w * 0.78f, h * 0.89f - sway,
+                                w * 1.15f, h * 0.64f + sway
+                            )
+                        }
+                        drawPath(
+                            path = bottomWave,
+                            color = CrimsonWaveDeep.copy(alpha = 0.50f),
+                            style = Stroke(width = 22.dp.toPx())
+                        )
+                        drawPath(
+                            path = bottomWave,
+                            color = CrimsonWaveBright.copy(alpha = 0.28f),
+                            style = Stroke(width = 2.2.dp.toPx())
                         )
                     }
             ) {
@@ -123,32 +196,24 @@ fun DynamicWyzeBackground(
 }
 
 /**
- * Lightweight glassy panel styling helper reacting to the active VisualMode.
+ * Lightweight dark-obsidian glass card styling helper reacting to the active VisualMode.
  */
 fun Modifier.wyzeGlassCard(
     mode: VisualMode,
     shape: Shape
 ): Modifier = when (mode) {
     VisualMode.PERFORMANCE -> this
-        .background(ObsidianSurfaceElevated, shape)
-        .border(1.dp, ObsidianBorder, shape)
+        .background(Color(0xFF141416), shape)
+        .border(1.dp, Color.White.copy(alpha = 0.06f), shape)
     VisualMode.BALANCED -> this
-        .background(
-            Brush.verticalGradient(
-                listOf(
-                    ObsidianSurfaceElevated.copy(alpha = 0.86f),
-                    ObsidianBg.copy(alpha = 0.82f)
-                )
-            ),
-            shape
-        )
-        .border(1.dp, CrimsonPrimary.copy(alpha = 0.16f), shape)
+        .background(Color(0xFF141416).copy(alpha = 0.94f), shape)
+        .border(1.dp, Color.White.copy(alpha = 0.07f), shape)
     VisualMode.APPEARANCE -> this
         .background(
             Brush.verticalGradient(
                 listOf(
-                    Color(0xFF1F1215).copy(alpha = 0.78f),
-                    ObsidianSurfaceElevated.copy(alpha = 0.68f)
+                    Color(0xFF1A1416).copy(alpha = 0.90f),
+                    Color(0xFF111113).copy(alpha = 0.92f)
                 )
             ),
             shape
@@ -157,7 +222,7 @@ fun Modifier.wyzeGlassCard(
             1.dp,
             Brush.linearGradient(
                 listOf(
-                    CrimsonPrimary.copy(alpha = 0.38f),
+                    CrimsonPrimary.copy(alpha = 0.30f),
                     Color.White.copy(alpha = 0.08f)
                 )
             ),

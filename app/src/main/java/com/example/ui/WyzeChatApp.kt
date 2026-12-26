@@ -128,7 +128,6 @@ private enum class WyzeTab(
     CHATS("Chats", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_tab_chats"),
     STORY("Stories", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome, "nav_tab_story"),
     CALLS("Calls", Icons.Rounded.Call, Icons.Outlined.Call, "nav_tab_calls"),
-    GROUPS("Groups", Icons.Rounded.Groups, Icons.Outlined.Groups, "nav_tab_groups"),
     SETTINGS("Settings", Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_tab_settings")
 }
 
@@ -140,7 +139,9 @@ fun WyzeChatApp(
     callLogRepository: CallLogRepository,
     initialConversationId: String?,
     initialIsGroup: Boolean,
+    incomingCallNotificationAction: String? = null,
     onInitialConversationConsumed: () -> Unit,
+    onIncomingCallNotificationActionConsumed: () -> Unit = {},
     viewModel: ChatViewModel,
     onSignOut: () -> Unit
 ) {
@@ -207,15 +208,18 @@ fun WyzeChatApp(
         viewModel.clearToast()
     }
 
+    var showGroupsPill by remember { mutableStateOf(false) }
+
     LaunchedEffect(initialConversationId, initialIsGroup) {
         val target = initialConversationId ?: return@LaunchedEffect
         if (target.isNotBlank()) {
             WyzeNotificationHelper.cancelConversationNotification(context, target)
+            currentTab = WyzeTab.CHATS
             if (initialIsGroup) {
-                currentTab = WyzeTab.GROUPS
+                showGroupsPill = true
                 viewModel.openGroup(target)
             } else {
-                currentTab = WyzeTab.CHATS
+                showGroupsPill = false
                 viewModel.openConversation(target)
             }
             onInitialConversationConsumed()
@@ -353,6 +357,28 @@ fun WyzeChatApp(
                     onDispose {
                         WyzeSoundEngine.stopPreview()
                         voiceCallManager.dispose()
+                    }
+                }
+
+                // Clear incoming call popup notification whenever call is no longer ringing or app handles it
+                LaunchedEffect(callState.phase) {
+                    if (callState.phase != com.example.call.CallPhase.INCOMING) {
+                        WyzeNotificationHelper.cancelCallNotification(context)
+                    }
+                }
+
+                // Handle ACCEPT / OPEN intent from incoming call full-screen popup notification
+                LaunchedEffect(incomingCallNotificationAction, callState.phase) {
+                    if (incomingCallNotificationAction.isNullOrBlank()) return@LaunchedEffect
+                    if (incomingCallNotificationAction == WyzeNotificationHelper.CALL_ACTION_ACCEPT &&
+                        callState.phase == com.example.call.CallPhase.INCOMING
+                    ) {
+                        WyzeNotificationHelper.cancelCallNotification(context)
+                        onIncomingCallNotificationActionConsumed()
+                        runWithCallMic { voiceCallManager.acceptIncomingCall() }
+                    } else if (incomingCallNotificationAction == WyzeNotificationHelper.CALL_ACTION_OPEN) {
+                        WyzeNotificationHelper.cancelCallNotification(context)
+                        onIncomingCallNotificationActionConsumed()
                     }
                 }
 
@@ -611,15 +637,28 @@ fun WyzeChatApp(
                         WyzeTab.CHATS -> ConversationsPane(
                             profile = profile,
                             conversationsState = conversationsState,
+                            groupsState = groupsState,
+                            friendships = friendships,
                             peerPresenceMap = peerPresenceMap,
                             nowMs = nowMs,
                             activeConversationId = activeConversationId,
+                            activeGroupId = activeGroupId,
+                            showGroupsSelected = showGroupsPill,
+                            onShowGroupsSelectedChange = { showGroupsPill = it },
                             lookupQuery = lookupQuery,
                             lookupState = lookupState,
                             onLookupQueryChange = viewModel::updateLookupQuery,
                             onLookupSubmit = viewModel::searchUsername,
                             onStartChatWith = { peer -> viewModel.startChatWith(profile, peer) },
                             onOpenConversation = viewModel::openConversation,
+                            onOpenGroup = viewModel::openGroup,
+                            onLookupUsername = viewModel::lookupUserDirect,
+                            onCreateGroup = { name, photoUrl, members, onDone ->
+                                viewModel.createGroup(profile, name, photoUrl, members) { newGroupId ->
+                                    onDone(newGroupId)
+                                    viewModel.openGroup(newGroupId)
+                                }
+                            },
                             onOpenMyProfile = { showProfileScreen = true },
                             onViewProfile = viewModel::viewProfile
                         )
@@ -648,21 +687,6 @@ fun WyzeChatApp(
                                 }
                             },
                             onDeleteLog = viewModel::deleteCallLog
-                        )
-
-                        WyzeTab.GROUPS -> GroupsTabScreen(
-                            me = profile,
-                            groupsState = groupsState,
-                            friendships = friendships,
-                            activeGroupId = activeGroupId,
-                            onOpenGroup = viewModel::openGroup,
-                            onLookupUsername = viewModel::lookupUserDirect,
-                            onCreateGroup = { name, photoUrl, members, onDone ->
-                                viewModel.createGroup(profile, name, photoUrl, members) { newGroupId ->
-                                    onDone(newGroupId)
-                                    viewModel.openGroup(newGroupId)
-                                }
-                            }
                         )
 
                         WyzeTab.SETTINGS -> SettingsTabScreen(
@@ -711,8 +735,7 @@ fun WyzeChatApp(
                                         WyzeTab.entries.forEach { tab ->
                                             val selected = currentTab == tab
                                             val badgeCount = when (tab) {
-                                                WyzeTab.CHATS -> totalChatUnread
-                                                WyzeTab.GROUPS -> totalGroupUnread
+                                                WyzeTab.CHATS -> totalChatUnread + totalGroupUnread
                                                 else -> 0
                                             }
                                             NavigationBarItem(
@@ -770,8 +793,7 @@ fun WyzeChatApp(
                                         WyzeTab.entries.forEach { tab ->
                                             val selected = currentTab == tab
                                             val badgeCount = when (tab) {
-                                                WyzeTab.CHATS -> totalChatUnread
-                                                WyzeTab.GROUPS -> totalGroupUnread
+                                                WyzeTab.CHATS -> totalChatUnread + totalGroupUnread
                                                 else -> 0
                                             }
                                             NavigationRailItem(

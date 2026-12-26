@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PersonSearch
@@ -60,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.ChatHelpers
 import com.example.model.Conversation
 import com.example.model.DirectoryEntry
+import com.example.model.Friendship
+import com.example.model.GroupChat
 import com.example.model.MessageType
 import com.example.model.UiState
 import com.example.model.UserPresence
@@ -79,28 +82,36 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 
-private enum class ChatFilterTab { ALL, ONLINE }
+private enum class ChatFilterTab { ALL, GROUPS }
 
 @Composable
 fun ConversationsPane(
     profile: UserProfile,
     conversationsState: UiState<List<Conversation>>,
+    groupsState: UiState<List<GroupChat>>,
+    friendships: List<Friendship>,
     peerPresenceMap: Map<String, UserPresence>,
     nowMs: Long,
     activeConversationId: String?,
+    activeGroupId: String?,
+    showGroupsSelected: Boolean,
+    onShowGroupsSelectedChange: (Boolean) -> Unit,
     lookupQuery: String,
     lookupState: LookupState,
     onLookupQueryChange: (String) -> Unit,
     onLookupSubmit: () -> Unit,
     onStartChatWith: (DirectoryEntry) -> Unit,
     onOpenConversation: (String) -> Unit,
+    onOpenGroup: (String) -> Unit,
+    onLookupUsername: suspend (String) -> Result<DirectoryEntry?>,
+    onCreateGroup: (name: String, photoUrl: String?, members: List<DirectoryEntry>, onDone: (String) -> Unit) -> Unit,
     onOpenMyProfile: () -> Unit,
     onViewProfile: (ViewedUserProfile) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val visualMode = LocalVisualMode.current
     var showSearch by remember { mutableStateOf(false) }
-    var activeFilter by remember { mutableStateOf(ChatFilterTab.ALL) }
+    val activeFilter = if (showGroupsSelected) ChatFilterTab.GROUPS else ChatFilterTab.ALL
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(showSearch) {
@@ -291,49 +302,51 @@ fun ConversationsPane(
 
             Spacer(Modifier.height(10.dp))
 
-            // Pill filter row (mockup style, no Groups/Calls clutter)
-            val allConvs = (conversationsState as? UiState.Success)?.data ?: emptyList()
-            val onlineCount = allConvs.count { conv ->
-                ChatHelpers.isEffectivelyOnline(peerPresenceMap[conv.peerUid(profile.userId)], nowMs)
-            }
+            // Pill filter row matching Screenshot (27): [ All ] [ Group ]
+            val allGroups = (groupsState as? UiState.Success)?.data ?: emptyList()
+            val groupUnreadTotal = allGroups.sumOf { it.unreadCountFor(profile.userId) }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 FilterPill(
-                    label = "All Chats",
+                    label = "All",
                     selected = activeFilter == ChatFilterTab.ALL,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.ChatBubble,
-                            contentDescription = null,
-                            tint = if (activeFilter == ChatFilterTab.ALL) Color.White else TextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    onClick = { activeFilter = ChatFilterTab.ALL },
+                    leadingIcon = {},
+                    onClick = { onShowGroupsSelectedChange(false) },
                     testTag = "filter_all_chats"
                 )
                 FilterPill(
-                    label = if (onlineCount > 0) "Online ($onlineCount)" else "Online",
-                    selected = activeFilter == ChatFilterTab.ONLINE,
+                    label = if (groupUnreadTotal > 0) "Group ($groupUnreadTotal)" else "Group",
+                    selected = activeFilter == ChatFilterTab.GROUPS,
                     leadingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(if (activeFilter == ChatFilterTab.ONLINE) Color.White else SuccessGreen)
+                        Icon(
+                            imageVector = Icons.Rounded.Groups,
+                            contentDescription = null,
+                            tint = if (activeFilter == ChatFilterTab.GROUPS) Color.White else TextSecondary,
+                            modifier = Modifier.size(16.dp)
                         )
                     },
-                    onClick = { activeFilter = ChatFilterTab.ONLINE },
-                    testTag = "filter_online_chats"
+                    onClick = { onShowGroupsSelectedChange(true) },
+                    testTag = "filter_group_chats"
                 )
             }
 
             Spacer(Modifier.height(10.dp))
 
-            when (conversationsState) {
+            if (activeFilter == ChatFilterTab.GROUPS) {
+                GroupsTabScreen(
+                    me = profile,
+                    groupsState = groupsState,
+                    friendships = friendships,
+                    activeGroupId = activeGroupId,
+                    onOpenGroup = onOpenGroup,
+                    onLookupUsername = onLookupUsername,
+                    onCreateGroup = onCreateGroup,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else when (conversationsState) {
                 UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = CrimsonPrimary, strokeWidth = 2.5.dp)
                 }
@@ -343,13 +356,7 @@ fun ConversationsPane(
                 }
 
                 is UiState.Success -> {
-                    val displayed = if (activeFilter == ChatFilterTab.ONLINE) {
-                        conversationsState.data.filter { conv ->
-                            ChatHelpers.isEffectivelyOnline(peerPresenceMap[conv.peerUid(profile.userId)], nowMs)
-                        }
-                    } else {
-                        conversationsState.data
-                    }
+                    val displayed = conversationsState.data
 
                     if (displayed.isEmpty()) {
                         Column(
@@ -375,17 +382,13 @@ fun ConversationsPane(
                             }
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = if (activeFilter == ChatFilterTab.ONLINE) "No one online right now" else "No chats yet",
+                                text = "No chats yet",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = TextPrimary
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = if (activeFilter == ChatFilterTab.ONLINE) {
-                                    "Switch to All Chats to see all conversations."
-                                } else {
-                                    "Tap the red chat button below to search a friend's exact @username."
-                                },
+                                text = "Tap the red chat button below to search a friend's exact @username.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -528,23 +531,25 @@ fun ConversationsPane(
             }
         }
 
-        // Circular crimson Floating Action Button matching the mockup
-        FloatingActionButton(
-            onClick = { showSearch = true },
-            shape = CircleShape,
-            containerColor = CrimsonPrimary,
-            contentColor = Color.White,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 18.dp, bottom = 18.dp)
-                .size(56.dp)
-                .testTag("new_chat_fab")
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.ChatBubble,
-                contentDescription = "Find friend by @username",
-                modifier = Modifier.size(24.dp)
-            )
+        // Circular crimson Floating Action Button (only on All Chats view so Groups screen has its own CTA)
+        if (activeFilter == ChatFilterTab.ALL) {
+            FloatingActionButton(
+                onClick = { showSearch = true },
+                shape = CircleShape,
+                containerColor = CrimsonPrimary,
+                contentColor = Color.White,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 18.dp, bottom = 18.dp)
+                    .size(56.dp)
+                    .testTag("new_chat_fab")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.ChatBubble,
+                    contentDescription = "Find friend by @username",
+                    modifier = Modifier.size(24.dp)
+                )
+            }
         }
     }
 }

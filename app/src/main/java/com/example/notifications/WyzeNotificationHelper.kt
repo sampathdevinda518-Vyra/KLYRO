@@ -1,5 +1,6 @@
 package com.example.notifications
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -15,6 +16,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import android.util.Base64
 import androidx.core.app.NotificationCompat
@@ -32,17 +34,20 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Tracks whether the WYZE UI is in the foreground and which conversation/group is currently open,
- * so message alerts only fire when the user isn't actively viewing that thread.
+ * Tracks whether the KLYRO UI is in the foreground and which conversation/group is currently open,
+ * so message and call alerts only fire when needed.
  */
 object ActiveChatTracker {
     private val isAppForeground = AtomicBoolean(false)
     private val openConversationId = AtomicReference<String?>(null)
     private val messageSoundEnabled = AtomicBoolean(true)
+    private val callRingtoneEnabled = AtomicBoolean(true)
 
     fun setAppForeground(foreground: Boolean) {
         isAppForeground.set(foreground)
     }
+
+    fun isAppForeground(): Boolean = isAppForeground.get()
 
     fun setOpenConversation(conversationId: String?) {
         openConversationId.set(conversationId)
@@ -52,7 +57,13 @@ object ActiveChatTracker {
         messageSoundEnabled.set(enabled)
     }
 
+    fun setCallRingtoneEnabled(enabled: Boolean) {
+        callRingtoneEnabled.set(enabled)
+    }
+
     fun isMessageSoundEnabled(): Boolean = messageSoundEnabled.get()
+
+    fun isCallRingtoneEnabled(): Boolean = callRingtoneEnabled.get()
 
     fun shouldNotifyFor(conversationId: String): Boolean {
         if (!isAppForeground.get()) return true
@@ -65,9 +76,20 @@ object WyzeNotificationHelper {
     private const val LEGACY_CHANNEL_MESSAGES = "wyze_messages"
     const val CHANNEL_MESSAGES = "wyze_messages_v2"
     const val CHANNEL_MESSAGES_SILENT = "wyze_messages_silent"
+    const val CHANNEL_CALLS = "wyze_incoming_calls_v1"
+    const val CHANNEL_SYNC = "wyze_background_sync_v1"
+
     const val LEGACY_FOREGROUND_NOTIFICATION_ID = 4101
+    const val FOREGROUND_SYNC_NOTIFICATION_ID = 4102
+    const val INCOMING_CALL_NOTIFICATION_ID = 6100
+
     const val EXTRA_CONVERSATION_ID = "extra_conversation_id"
     const val EXTRA_IS_GROUP = "extra_is_group"
+    const val EXTRA_CALL_ID = "extra_call_id"
+    const val EXTRA_CALL_ACTION = "extra_call_action"
+    const val CALL_ACTION_ACCEPT = "ACCEPT"
+    const val CALL_ACTION_DECLINE = "DECLINE"
+    const val CALL_ACTION_OPEN = "OPEN"
 
     private val avatarExecutor = Executors.newSingleThreadExecutor()
     private val lastNotifiedTimestampByConv = ConcurrentHashMap<String, Long>()
@@ -80,8 +102,8 @@ object WyzeNotificationHelper {
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_BACKGROUND) }
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES) }
 
-        val soundUri = WyzeSoundEngine.messageToneUri(context)
-        val audioAttrs = AudioAttributes.Builder()
+        val msgSoundUri = WyzeSoundEngine.messageToneUri(context)
+        val msgAudioAttrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_NOTIFICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
@@ -91,10 +113,11 @@ object WyzeNotificationHelper {
             "New Messages (KLYRO Tone)",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Shows sender name, photo, and message using the unique KLYRO message tone."
+            description = "Heads-up message alerts with sender name and photo."
             enableVibration(true)
             setShowBadge(true)
-            setSound(soundUri, audioAttrs)
+            setSound(msgSoundUri, msgAudioAttrs)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         nm.createNotificationChannel(msgChannel)
 
@@ -103,17 +126,168 @@ object WyzeNotificationHelper {
             "New Messages (Silent)",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Shows sender name, photo, and message without sound."
+            description = "Heads-up message alerts without sound."
             enableVibration(true)
             setShowBadge(true)
             setSound(null, null)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         nm.createNotificationChannel(silentChannel)
+
+        val ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        val callAudioAttrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+
+        val callsChannel = NotificationChannel(
+            CHANNEL_CALLS,
+            "Incoming Voice Calls",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Full-screen popup alerts for incoming KLYRO voice calls."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 800L, 400L, 800L, 400L)
+            setShowBadge(true)
+            setSound(ringtoneUri, callAudioAttrs)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannel(callsChannel)
+
+        val syncChannel = NotificationChannel(
+            CHANNEL_SYNC,
+            "Background Connection",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "Keeps KLYRO ready to receive calls and messages when closed."
+            setShowBadge(false)
+            enableLights(false)
+            enableVibration(false)
+            setSound(null, null)
+            lockscreenVisibility = Notification.VISIBILITY_SECRET
+        }
+        nm.createNotificationChannel(syncChannel)
+    }
+
+    fun buildForegroundSyncNotification(context: Context): Notification {
+        ensureChannelsAndCleanLegacy(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            context,
+            FOREGROUND_SYNC_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_SYNC)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("KLYRO")
+            .setContentText("Ready for calls & messages")
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setSilent(true)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setContentIntent(pi)
+            .build()
+    }
+
+    /**
+     * Posts a high-importance incoming call popup notification with full-screen intent
+     * and Accept / Decline action buttons.
+     */
+    fun showIncomingCallNotification(
+        context: Context,
+        callId: String,
+        callerName: String,
+        callerUsername: String,
+        callerInitials: String,
+        callerPhotoUrl: String?
+    ) {
+        val appContext = context.applicationContext
+        ensureChannelsAndCleanLegacy(appContext)
+        val nm = NotificationManagerCompat.from(appContext)
+        if (!nm.areNotificationsEnabled()) return
+
+        avatarExecutor.execute {
+            val avatarBitmap = loadCircularAvatarBitmap(callerPhotoUrl, callerInitials)
+
+            val openIntent = Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_CALL_ID, callId)
+                putExtra(EXTRA_CALL_ACTION, CALL_ACTION_OPEN)
+            }
+            val openPi = PendingIntent.getActivity(
+                appContext,
+                INCOMING_CALL_NOTIFICATION_ID,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val acceptIntent = Intent(appContext, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_CALL_ID, callId)
+                putExtra(EXTRA_CALL_ACTION, CALL_ACTION_ACCEPT)
+            }
+            val acceptPi = PendingIntent.getActivity(
+                appContext,
+                INCOMING_CALL_NOTIFICATION_ID + 1,
+                acceptIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val declineIntent = Intent(appContext, WyzeBackgroundService::class.java).apply {
+                action = WyzeBackgroundService.ACTION_DECLINE_CALL
+                putExtra(EXTRA_CALL_ID, callId)
+            }
+            val declinePi = PendingIntent.getService(
+                appContext,
+                INCOMING_CALL_NOTIFICATION_ID + 2,
+                declineIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val callerTitle = callerName.ifBlank { "@$callerUsername" }
+            val subtitle = if (callerUsername.isNotBlank()) "Incoming voice call · @$callerUsername" else "Incoming voice call"
+
+            val builder = NotificationCompat.Builder(appContext, CHANNEL_CALLS)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setLargeIcon(avatarBitmap)
+                .setContentTitle(callerTitle)
+                .setContentText(subtitle)
+                .setColor(Color.parseColor("#EF4444"))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setTimeoutAfter(50_000L)
+                .setContentIntent(openPi)
+                .setFullScreenIntent(openPi, true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Decline", declinePi)
+                .addAction(android.R.drawable.ic_menu_call, "Accept", acceptPi)
+
+            if (!ActiveChatTracker.isCallRingtoneEnabled()) {
+                builder.setSilent(true)
+            }
+
+            val notif = builder.build().apply {
+                flags = flags or Notification.FLAG_INSISTENT
+            }
+            runCatching { nm.notify(INCOMING_CALL_NOTIFICATION_ID, notif) }
+        }
+    }
+
+    fun cancelCallNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context.applicationContext).cancel(INCOMING_CALL_NOTIFICATION_ID)
+        }
     }
 
     /**
      * Shows a rich notification for a newly arrived incoming message (1-on-1 or group),
-     * using WYZE's unique synthesized message tone when enabled.
+     * using KLYRO's unique synthesized message tone when enabled.
      */
     fun showIncomingMessageNotification(
         context: Context,
@@ -178,6 +352,7 @@ object WyzeNotificationHelper {
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setContentIntent(pi)
 
             if (useSound) {
@@ -190,9 +365,6 @@ object WyzeNotificationHelper {
         }
     }
 
-    /**
-     * Dismisses any active message notification for a conversation/group once the user opens or views it.
-     */
     fun cancelConversationNotification(context: Context, conversationId: String) {
         if (conversationId.isBlank()) return
         val notifId = 5000 + (conversationId.hashCode() and 0x0FFF)
@@ -261,8 +433,8 @@ object WyzeNotificationHelper {
         val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = LinearGradient(
                 0f, 0f, sizePx.toFloat(), sizePx.toFloat(),
-                Color.parseColor("#EF4444"),
-                Color.parseColor("#3F1214"),
+                Color.parseColor("#F20F16"),
+                Color.parseColor("#5C070A"),
                 Shader.TileMode.CLAMP
             )
         }

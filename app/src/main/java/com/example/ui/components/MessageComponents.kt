@@ -86,7 +86,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -123,7 +125,12 @@ import com.example.ui.theme.TextTertiary
 import kotlin.math.roundToInt
 
 private val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
-private val SEEN_TICK_COLOR = Color(0xFF38BDF8)
+private val SEEN_TICK_COLOR = Color(0xFFFFFFFF)
+private val BUBBLE_OUT_START = Color(0xFFF20F16)
+private val BUBBLE_OUT_END = Color(0xFF9E0B10)
+private val BUBBLE_IN_BG = Color(0xFF141416)
+private val COMPOSER_PILL_BG = Color(0xFF111113)
+private val COMPOSER_SEND_RED = Color(0xFFEF0F15)
 
 /**
  * Shared message bubble used in both 1-on-1 DMs and Group chats.
@@ -167,10 +174,10 @@ fun WyzeMessageBubble(
 
     val bubbleShape = remember(isMine) {
         RoundedCornerShape(
-            topStart = 18.dp,
-            topEnd = 18.dp,
-            bottomStart = if (isMine) 18.dp else 4.dp,
-            bottomEnd = if (isMine) 4.dp else 18.dp
+            topStart = if (isMine) 26.dp else 4.dp,
+            topEnd = if (isMine) 4.dp else 26.dp,
+            bottomStart = 26.dp,
+            bottomEnd = 26.dp
         )
     }
 
@@ -263,14 +270,18 @@ fun WyzeMessageBubble(
                                         when {
                                             message.isDeleted -> Modifier
                                                 .background(Color.White.copy(alpha = 0.05f), bubbleShape)
-                                                .border(1.dp, ObsidianBorder.copy(alpha = 0.6f), bubbleShape)
+                                                .border(1.dp, Color.White.copy(alpha = 0.08f), bubbleShape)
                                             isMine -> Modifier
-                                                .background(CrimsonDeep.copy(alpha = 0.90f), bubbleShape)
-                                                .border(1.dp, CrimsonPrimary.copy(alpha = 0.6f), bubbleShape)
-                                            else -> Modifier.wyzeGlassCard(visualMode, bubbleShape)
+                                                .background(
+                                                    Brush.linearGradient(listOf(BUBBLE_OUT_START, BUBBLE_OUT_END)),
+                                                    bubbleShape
+                                                )
+                                            else -> Modifier
+                                                .background(BUBBLE_IN_BG, bubbleShape)
+                                                .border(1.dp, Color.White.copy(alpha = 0.06f), bubbleShape)
                                         }
                                     )
-                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
                             }
                         )
                         .combinedClickable(
@@ -462,7 +473,7 @@ fun WyzeMessageBubble(
                             Icon(
                                 imageVector = if (isReadByPeer) Icons.Rounded.DoneAll else Icons.Rounded.Done,
                                 contentDescription = if (isReadByPeer) "Seen" else "Sent",
-                                tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.65f),
+                                tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.78f),
                                 modifier = Modifier.size(14.dp)
                             )
                         }
@@ -774,9 +785,9 @@ fun WyzeChatComposer(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(ObsidianSurface.copy(alpha = 0.96f))
+                .background(Color.Black.copy(alpha = 0.88f))
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             when (voiceDraft) {
                 is VoiceDraftState.Recording -> Row(
@@ -847,10 +858,10 @@ fun WyzeChatComposer(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(26.dp))
-                                .background(Color(0xFF1A1A1F))
-                                .border(1.dp, ObsidianBorder.copy(alpha = 0.85f), RoundedCornerShape(26.dp))
-                                .padding(horizontal = 2.dp, vertical = 2.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(COMPOSER_PILL_BG)
+                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
                         ) {
                             IconButton(
                                 onClick = { showEmoji = !showEmoji },
@@ -859,13 +870,13 @@ fun WyzeChatComposer(
                                 Icon(
                                     imageVector = Icons.Rounded.InsertEmoticon,
                                     contentDescription = "Toggle emoji picker",
-                                    tint = if (showEmoji) CrimsonPrimary else TextSecondary
+                                    tint = if (showEmoji) COMPOSER_SEND_RED else Color.White
                                 )
                             }
                             OutlinedTextField(
                                 value = draftText,
                                 onValueChange = { if (it.length <= 2000) onDraftChange(it) },
-                                placeholder = { Text("Type a message…", color = TextTertiary) },
+                                placeholder = { Text("Type a message...", color = Color(0xFF9E9EA4)) },
                                 maxLines = 4,
                                 keyboardOptions = KeyboardOptions(
                                     capitalization = KeyboardCapitalization.Sentences,
@@ -876,9 +887,9 @@ fun WyzeChatComposer(
                                     unfocusedBorderColor = Color.Transparent,
                                     focusedContainerColor = Color.Transparent,
                                     unfocusedContainerColor = Color.Transparent,
-                                    focusedTextColor = TextPrimary,
-                                    unfocusedTextColor = TextPrimary,
-                                    cursorColor = CrimsonPrimary
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    cursorColor = COMPOSER_SEND_RED
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
@@ -897,7 +908,8 @@ fun WyzeChatComposer(
                                     Icon(
                                         imageVector = Icons.Rounded.AttachFile,
                                         contentDescription = "Attach photo or video",
-                                        tint = if (showAttachMenu) CrimsonPrimary else TextSecondary
+                                        tint = if (showAttachMenu) COMPOSER_SEND_RED else Color.White,
+                                        modifier = Modifier.graphicsLayer { rotationZ = 40f }
                                     )
                                 }
                                 DropdownMenu(
@@ -953,16 +965,16 @@ fun WyzeChatComposer(
                                     runCatching { focusRequester.requestFocus() }
                                 },
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .size(50.dp)
                                     .clip(CircleShape)
-                                    .background(CrimsonPrimary)
+                                    .background(COMPOSER_SEND_RED)
                                     .testTag("send_message_btn")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = "Send message",
                                     tint = Color.White,
-                                    modifier = Modifier.size(21.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         } else {
@@ -977,9 +989,9 @@ fun WyzeChatComposer(
                                     else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 },
                                 modifier = Modifier
-                                    .size(48.dp)
+                                    .size(50.dp)
                                     .clip(CircleShape)
-                                    .background(CrimsonPrimary)
+                                    .background(COMPOSER_SEND_RED)
                                     .testTag("record_voice_btn")
                             ) {
                                 Icon(

@@ -1,17 +1,17 @@
 :root {
-  --bg: #09090b;
-  --surface: #121214;
-  --surface-elevated: #18181b;
-  --border: #2a2a2f;
-  --crimson: #ef4444;
-  --crimson-deep: #dc2626;
-  --crimson-soft: #fca5a5;
-  --crimson-container: rgba(63, 18, 20, 0.72);
-  --text: #f4f4f5;
+  --bg: #000000;
+  --surface: #0d0d0f;
+  --surface-elevated: #141416;
+  --border: rgba(255, 255, 255, 0.08);
+  --crimson: #ef0f15;
+  --crimson-deep: #9e0b10;
+  --crimson-soft: #ff9ea2;
+  --crimson-container: rgba(63, 12, 16, 0.78);
+  --text: #ffffff;
   --text-secondary: #a1a1aa;
   --text-tertiary: #71717a;
   --green: #22c55e;
-  --glass-bg: rgba(18, 18, 20, 0.76);
+  --glass-bg: rgba(14, 14, 16, 0.88);
   --glass-blur: 12px;
 }
 
@@ -59,7 +59,7 @@ select {
 }
 
 .wyze-bg.mode-PERFORMANCE {
-  --glass-bg: rgba(18, 18, 20, 0.96);
+  --glass-bg: rgba(14, 14, 16, 0.98);
   --glass-blur: 0px;
 }
 .wyze-bg.mode-PERFORMANCE::before,
@@ -69,37 +69,39 @@ select {
 
 .wyze-bg.mode-BALANCED::before {
   width: 68vmax;
-  height: 68vmax;
-  top: -26vmax;
+  height: 46vmax;
+  top: -22vmax;
   left: -12vmax;
-  background: radial-gradient(circle, rgba(220, 38, 38, 0.2), transparent 66%);
+  background: radial-gradient(ellipse at center, rgba(209, 11, 18, 0.24), transparent 64%);
+  transform: rotate(-12deg);
 }
 .wyze-bg.mode-BALANCED::after {
-  width: 60vmax;
-  height: 60vmax;
-  bottom: -24vmax;
-  right: -14vmax;
-  background: radial-gradient(circle, rgba(239, 68, 68, 0.12), transparent 68%);
+  width: 64vmax;
+  height: 46vmax;
+  bottom: -20vmax;
+  right: -12vmax;
+  background: radial-gradient(ellipse at center, rgba(130, 8, 14, 0.34), transparent 66%);
+  transform: rotate(-18deg);
 }
 
 .wyze-bg.mode-APPEARANCE {
-  --glass-bg: rgba(31, 18, 21, 0.66);
+  --glass-bg: rgba(18, 12, 14, 0.78);
   --glass-blur: 18px;
 }
 .wyze-bg.mode-APPEARANCE::before {
   width: 74vmax;
-  height: 74vmax;
-  top: -24vmax;
+  height: 52vmax;
+  top: -20vmax;
   left: -12vmax;
-  background: radial-gradient(circle, rgba(239, 68, 68, 0.28), transparent 64%);
+  background: radial-gradient(ellipse at center, rgba(242, 15, 22, 0.28), transparent 62%);
   animation: wyzeDriftA 14s ease-in-out infinite alternate;
 }
 .wyze-bg.mode-APPEARANCE::after {
   width: 68vmax;
-  height: 68vmax;
-  bottom: -22vmax;
+  height: 50vmax;
+  bottom: -20vmax;
   right: -10vmax;
-  background: radial-gradient(circle, rgba(220, 38, 38, 0.24), transparent 64%);
+  background: radial-gradient(ellipse at center, rgba(140, 8, 14, 0.38), transparent 64%);
   animation: wyzeDriftB 17s ease-in-out infinite alternate;
 }
 
@@ -468,9 +470,9 @@ select {
 
 .msg-bubble {
   max-width: min(68%, 480px);
-  padding: 10px 15px;
-  border-radius: 20px;
-  font-size: 14px;
+  padding: 11px 18px;
+  border-radius: 26px;
+  font-size: 14.5px;
   line-height: 1.42;
   word-wrap: break-word;
   white-space: pre-wrap;
@@ -484,18 +486,17 @@ select {
   row-gap: 4px;
 }
 .msg-bubble.mine {
-  background: linear-gradient(135deg, #f03037 0%, #c81b25 100%);
-  border: 1px solid rgba(255, 110, 110, 0.25);
-  border-bottom-right-radius: 6px;
-  color: #fff;
-  box-shadow: 0 6px 20px rgba(220, 38, 38, 0.26);
+  background: linear-gradient(135deg, #f20f16 0%, #9e0b10 100%);
+  border: none;
+  border-radius: 26px 4px 26px 26px;
+  color: #ffffff;
+  box-shadow: 0 4px 16px rgba(242, 15, 22, 0.22);
 }
 .msg-bubble.peer {
-  background: rgba(34, 34, 39, 0.9);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-bottom-left-radius: 6px;
-  color: var(--text);
-  backdrop-filter: blur(8px);
+  background: #141416;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 4px 26px 26px 26px;
+  color: #ffffff;
 }
 
 .msg-meta {
@@ -538,8 +539,8 @@ select {
   flex-shrink: 0;
   gap: 10px;
   padding: 12px 20px 16px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  background: rgba(11, 11, 14, 0.68);
+  border-top: 1px solid rgba(255, 255, 255, 0.04);
+  background: rgba(0, 0, 0, 0.88);
   backdrop-filter: blur(var(--glass-blur));
 }
 
@@ -548,16 +549,19 @@ select {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 6px 3px 6px;
+  gap: 6px;
+  padding: 3px 8px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  background: rgba(24, 24, 28, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #111113;
   transition: border-color 0.16s, box-shadow 0.16s;
 }
 .composer-pill:focus-within {
-  border-color: rgba(239, 68, 68, 0.72);
-  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 15, 21, 0.72);
+  box-shadow: 0 0 0 2px rgba(239, 15, 21, 0.14);
+}
+.composer-pill .icon-btn {
+  color: #ffffff;
 }
 
 .composer-input {
@@ -567,7 +571,7 @@ select {
   padding: 9px 6px;
   border: none;
   background: transparent;
-  color: var(--text);
+  color: #ffffff;
   font-size: 14px;
   font-family: inherit;
   resize: none;
@@ -575,27 +579,27 @@ select {
   line-height: 1.4;
 }
 .composer-input::placeholder {
-  color: var(--text-tertiary);
+  color: #9e9ea4;
 }
 
 .composer-circle-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
-  height: 46px;
+  width: 48px;
+  height: 48px;
   flex-shrink: 0;
   border-radius: 50%;
   border: none;
-  background: linear-gradient(135deg, #f0343b, #dc2626);
+  background: #ef0f15;
   color: #fff;
   cursor: pointer;
-  box-shadow: 0 4px 18px rgba(239, 68, 68, 0.42);
+  box-shadow: 0 4px 16px rgba(239, 15, 21, 0.35);
   transition: transform 0.14s, box-shadow 0.14s;
 }
 .composer-circle-btn:hover:not(:disabled) {
   transform: scale(1.05);
-  box-shadow: 0 6px 22px rgba(239, 68, 68, 0.58);
+  box-shadow: 0 6px 22px rgba(239, 15, 21, 0.52);
 }
 .composer-circle-btn:disabled {
   opacity: 0.5;

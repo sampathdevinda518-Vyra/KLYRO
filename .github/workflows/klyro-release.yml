@@ -4,12 +4,23 @@ on:
   push:
     tags:
       - "v*.*.*"
+      - "android-v*.*.*"
+      - "windows-v*.*.*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version (e.g. 1.0.1)"
+        description: "Release version (e.g. 1.0.2)"
         required: true
         type: string
+      target:
+        description: "Which platform to build & release"
+        required: true
+        type: choice
+        default: both
+        options:
+          - both
+          - android
+          - windows
 
 permissions:
   contents: write
@@ -20,36 +31,73 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
+      target: ${{ steps.meta.outputs.target }}
+      build_android: ${{ steps.meta.outputs.build_android }}
+      build_windows: ${{ steps.meta.outputs.build_windows }}
       owner: ${{ steps.meta.outputs.owner }}
       repo: ${{ steps.meta.outputs.repo }}
       run_number: ${{ github.run_number }}
     steps:
-      - name: Resolve version and repo
+      - name: Resolve version, target, tag, and repo
         id: meta
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          INPUT_TARGET: ${{ inputs.target }}
           REF_NAME: ${{ github.ref_name }}
           FULL_REPO: ${{ github.repository }}
         run: |
           if [ -n "$INPUT_VERSION" ]; then
             RAW_VERSION="$INPUT_VERSION"
+            TARGET="${INPUT_TARGET:-both}"
           else
             RAW_VERSION="$REF_NAME"
+            if echo "$REF_NAME" | grep -q '^android-v'; then
+              TARGET="android"
+            elif echo "$REF_NAME" | grep -q '^windows-v'; then
+              TARGET="windows"
+            else
+              TARGET="both"
+            fi
           fi
-          CLEAN_VERSION="${RAW_VERSION#v}"
+
+          CLEAN_VERSION="${RAW_VERSION#android-v}"
+          CLEAN_VERSION="${CLEAN_VERSION#windows-v}"
+          CLEAN_VERSION="${CLEAN_VERSION#v}"
+          CLEAN_VERSION="${CLEAN_VERSION#V}"
+
           if ! echo "$CLEAN_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
             echo "Invalid version format: $CLEAN_VERSION (expected X.Y.Z)"
             exit 1
           fi
+
+          if [ "$TARGET" = "android" ]; then
+            TAG="android-v${CLEAN_VERSION}"
+            BUILD_ANDROID="true"
+            BUILD_WINDOWS="false"
+          elif [ "$TARGET" = "windows" ]; then
+            TAG="windows-v${CLEAN_VERSION}"
+            BUILD_ANDROID="false"
+            BUILD_WINDOWS="true"
+          else
+            TAG="v${CLEAN_VERSION}"
+            BUILD_ANDROID="true"
+            BUILD_WINDOWS="true"
+          fi
+
           OWNER="${FULL_REPO%%/*}"
           REPO="${FULL_REPO#*/}"
           echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
-          echo "tag=v$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
+          echo "build_android=$BUILD_ANDROID" >> "$GITHUB_OUTPUT"
+          echo "build_windows=$BUILD_WINDOWS" >> "$GITHUB_OUTPUT"
           echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
           echo "repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "Resolved target=$TARGET tag=$TAG version=$CLEAN_VERSION"
 
   build-android:
     needs: prepare
+    if: needs.prepare.outputs.build_android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -110,6 +158,16 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Verify APK signing SHA-1 / SHA-256
+        run: |
+          EXPECTED_SHA1="51:8C:A6:8F:44:AF:D4:FC:83:71:34:A6:83:98:75:5D:B4:E5:68:C7"
+          CERT_OUT="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null || true)"
+          echo "$CERT_OUT" | grep -E "SHA1:|SHA256:" || true
+          ACTUAL_SHA1="$(echo "$CERT_OUT" | grep "SHA1:" | head -n1 | awk '{print $2}' | tr '[:lower:]' '[:upper:]')"
+          if [ -n "$ACTUAL_SHA1" ] && [ "$ACTUAL_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::warning::APK SHA-1 is $ACTUAL_SHA1, which differs from Firebase SHA-1 $EXPECTED_SHA1. Upload your matching keystore as GitHub secret KEYSTORE_BASE64 or register $ACTUAL_SHA1 in Firebase Console."
+          fi
+
       - name: Build KLYRO Android APK
         env:
           VER_NAME: ${{ needs.prepare.outputs.version }}
@@ -125,13 +183,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          name: KLYRO ${{ needs.prepare.outputs.tag }}
+          name: KLYRO Android ${{ needs.prepare.outputs.tag }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: KLYRO-v${{ needs.prepare.outputs.version }}.apk
 
   build-windows:
-    needs: [prepare, build-android]
+    needs: prepare
+    if: needs.prepare.outputs.build_windows == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -155,7 +214,6 @@ jobs:
         shell: bash
         run: npm ci || npm install
 
-      
       - name: Create Windows Firebase environment
         working-directory: windows
         shell: bash
@@ -181,7 +239,6 @@ jobs:
           VITE_FIREBASE_DATABASE_ID=$VITE_FIREBASE_DATABASE_ID
           EOF
 
-
       - name: Build Windows installer and updater metadata
         working-directory: windows
         shell: bash
@@ -198,7 +255,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          name: KLYRO ${{ needs.prepare.outputs.tag }}
+          name: KLYRO Windows ${{ needs.prepare.outputs.tag }}
           fail_on_unmatched_files: false
           files: |
             windows/dist-electron-build/*.exe

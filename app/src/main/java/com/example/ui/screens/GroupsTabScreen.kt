@@ -97,23 +97,23 @@ fun GroupsTabScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(horizontal = 2.dp, vertical = 4.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 14.dp)
+                .padding(bottom = 10.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Groups",
-                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = TextPrimary
                 )
                 Text(
-                    text = "Private group chats kept separate from DMs",
+                    text = "Your private group chats",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

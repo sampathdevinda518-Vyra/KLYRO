@@ -54,6 +54,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -627,12 +628,14 @@ fun SettingsTabScreen(
 
             HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.55f), modifier = Modifier.padding(horizontal = 16.dp))
 
-            // 6. App Updates (Free GitHub Releases)
+            // 6. App Updates (In-app APK download & install from GitHub Releases)
             val updateSubtitle = when (val st = updateState) {
                 is AppUpdateState.Idle -> "Version $currentAppVersion · Tap to check"
                 is AppUpdateState.Checking -> "Checking for updates..."
                 is AppUpdateState.UpToDate -> "Up to date (v${st.currentVersion})"
                 is AppUpdateState.UpdateAvailable -> "v${st.latestVersion} available!"
+                is AppUpdateState.Downloading -> "Downloading v${st.latestVersion} (${st.progressPercent}%)"
+                is AppUpdateState.ReadyToInstall -> "v${st.latestVersion} downloaded · Ready to install"
                 is AppUpdateState.NotConfigured -> "v$currentAppVersion · Connect GitHub repo"
                 is AppUpdateState.Error -> st.message
             }
@@ -641,7 +644,7 @@ fun SettingsTabScreen(
                 title = "App Updates",
                 subtitle = updateSubtitle,
                 trailing = {
-                    if (updateState is AppUpdateState.Checking) {
+                    if (updateState is AppUpdateState.Checking || updateState is AppUpdateState.Downloading) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(18.dp),
                             color = CrimsonPrimary,
@@ -651,14 +654,17 @@ fun SettingsTabScreen(
                         Icon(
                             imageVector = if (showUpdates) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                             contentDescription = null,
-                            tint = if (updateState is AppUpdateState.UpdateAvailable) SuccessGreen else TextSecondary
+                            tint = if (
+                                updateState is AppUpdateState.UpdateAvailable ||
+                                updateState is AppUpdateState.ReadyToInstall
+                            ) SuccessGreen else TextSecondary
                         )
                     }
                 },
                 onClick = {
                     if (!showUpdates) {
                         showUpdates = true
-                        if (updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.UpdateAvailable) {
+                        if (updateState is AppUpdateState.Idle || updateState is AppUpdateState.Error) {
                             updateState = AppUpdateState.Checking
                             scope.launch {
                                 updateState = AppUpdateManager.checkForUpdates(context)
@@ -689,9 +695,41 @@ fun SettingsTabScreen(
                             )
                             Button(
                                 onClick = {
-                                    val opened = AppUpdateManager.openUpdateLink(context, st.downloadUrl)
-                                    if (!opened) {
-                                        onCopiedNotice("Could not open update download link.")
+                                    updateState = AppUpdateState.Downloading(
+                                        latestVersion = st.latestVersion,
+                                        progressPercent = 0,
+                                        downloadedMb = "0.0 MB",
+                                        totalMb = "…"
+                                    )
+                                    scope.launch {
+                                        val res = AppUpdateManager.downloadApk(
+                                            context = context,
+                                            downloadUrl = st.downloadUrl,
+                                            latestVersion = st.latestVersion
+                                        ) { pct, dlMb, totMb ->
+                                            updateState = AppUpdateState.Downloading(
+                                                latestVersion = st.latestVersion,
+                                                progressPercent = pct,
+                                                downloadedMb = dlMb,
+                                                totalMb = totMb
+                                            )
+                                        }
+                                        res.onSuccess { file ->
+                                            AppLockManager.suppressNextBackgroundLock = true
+                                            val launched = AppUpdateManager.installApk(context, file.absolutePath)
+                                            updateState = AppUpdateState.ReadyToInstall(
+                                                latestVersion = st.latestVersion,
+                                                apkPath = file.absolutePath,
+                                                needsInstallPermission = !launched
+                                            )
+                                            if (!launched) {
+                                                onCopiedNotice("Allow 'Install unknown apps' for KLYRO, then tap Install Update.")
+                                            }
+                                        }.onFailure { err ->
+                                            updateState = AppUpdateState.Error(
+                                                err.localizedMessage ?: "Failed to download update inside app."
+                                            )
+                                        }
                                     }
                                 },
                                 shape = RoundedCornerShape(14.dp),
@@ -704,7 +742,65 @@ fun SettingsTabScreen(
                                 Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (st.isDirectApk) "Update Now (v${st.latestVersion})" else "Download Update",
+                                    text = "Download & Install (v${st.latestVersion})",
+                                    color = Color.Black,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        is AppUpdateState.Downloading -> {
+                            Text(
+                                text = "Downloading KLYRO v${st.latestVersion} inside app…",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = TextPrimary
+                            )
+                            LinearProgressIndicator(
+                                progress = { (st.progressPercent / 100f).coerceIn(0f, 1f) },
+                                color = SuccessGreen,
+                                trackColor = ObsidianBorder,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                            )
+                            Text(
+                                text = "${st.progressPercent}% · ${st.downloadedMb} / ${st.totalMb}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+
+                        is AppUpdateState.ReadyToInstall -> {
+                            Text(
+                                text = if (st.needsInstallPermission) {
+                                    "Allow 'Install unknown apps' for KLYRO in Settings, then tap Install Update below."
+                                } else {
+                                    "KLYRO v${st.latestVersion} downloaded and ready to install!"
+                                },
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = SuccessGreen
+                            )
+                            Button(
+                                onClick = {
+                                    AppLockManager.suppressNextBackgroundLock = true
+                                    val launched = AppUpdateManager.installApk(context, st.apkPath)
+                                    updateState = st.copy(needsInstallPermission = !launched)
+                                    if (!launched) {
+                                        onCopiedNotice("Please allow KLYRO to install updates from this app.")
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("android_update_install_ready_btn")
+                            ) {
+                                Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Install Update (v${st.latestVersion})",
                                     color = Color.Black,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -713,7 +809,7 @@ fun SettingsTabScreen(
 
                         is AppUpdateState.NotConfigured -> {
                             Text(
-                                text = "Free auto-updates use GitHub Releases. Set your GitHub owner/repo in AppUpdateManager.kt and electron-builder.yml, then publish releases with your APK and Windows installer.",
+                                text = "Free auto-updates use GitHub Releases. Connect your GitHub repo in AppUpdateManager.kt.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -721,7 +817,7 @@ fun SettingsTabScreen(
 
                         is AppUpdateState.UpToDate -> {
                             Text(
-                                text = "You are running the latest version of KLYRO (v${st.currentVersion}).",
+                                text = "You are running the latest Android version of KLYRO (v${st.currentVersion}).",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = SuccessGreen
                             )
@@ -740,14 +836,14 @@ fun SettingsTabScreen(
 
                     OutlinedButton(
                         onClick = {
-                            if (updateState !is AppUpdateState.Checking) {
+                            if (updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Downloading) {
                                 updateState = AppUpdateState.Checking
                                 scope.launch {
                                     updateState = AppUpdateManager.checkForUpdates(context)
                                 }
                             }
                         },
-                        enabled = updateState !is AppUpdateState.Checking,
+                        enabled = updateState !is AppUpdateState.Checking && updateState !is AppUpdateState.Downloading,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
