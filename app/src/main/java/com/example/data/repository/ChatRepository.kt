@@ -169,6 +169,8 @@ class ChatRepository(private val db: FirebaseFirestore) {
                     }
                 }
                 val photo = userSnap.getString("photoUrl")
+                val e2eePub = userSnap.getString("e2eePublicKey")
+                val e2eeDev = userSnap.get("e2eeDevices") as? Map<*, *>
                 tx.update(
                     userRef,
                     mapOf(
@@ -185,7 +187,9 @@ class ChatRepository(private val db: FirebaseFirestore) {
                         put("username", newUsername)
                         put("displayName", newDisplayName)
                         put("avatarInitials", newInitials)
-                        if (!photo.isNullOrBlank()) put("photoUrl", photo)
+                        if (!photo.isNullOrBlank() && photo.length <= 80_000) put("photoUrl", photo)
+                        if (!e2eePub.isNullOrBlank() && e2eePub.length <= 512) put("e2eePublicKey", e2eePub)
+                        if (e2eeDev != null && e2eeDev.isNotEmpty() && e2eeDev.size <= 12) put("e2eeDevices", e2eeDev)
                         put("createdAt", FieldValue.serverTimestamp())
                         put("lastSeen", FieldValue.serverTimestamp())
                     }
@@ -308,28 +312,35 @@ class ChatRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun getE2eeDevicesForUids(uids: List<String>): Map<String, Map<String, String>> {
+    suspend fun getE2eeDevicesForUsernames(usernames: List<String>): Map<String, Map<String, String>> {
         val result = linkedMapOf<String, Map<String, String>>()
-        uids.filter { it.isNotBlank() }.distinct().take(50).forEach { uid ->
-            runCatching {
-                val snap = db.collection("users").document(uid).get().await()
-                if (!snap.exists()) return@runCatching
-                val rawMap = snap.get("e2eeDevices") as? Map<*, *>
-                val deviceMap = linkedMapOf<String, String>()
-                rawMap?.forEach { (k, v) ->
-                    if (k is String && v is String && k.isNotBlank() && v.isNotBlank()) {
-                        deviceMap[k] = v
+        usernames
+            .map { ChatHelpers.normalizeUsername(it) }
+            .filter { ChatHelpers.isValidUsername(it) }
+            .distinct()
+            .take(50)
+            .forEach { username ->
+                runCatching {
+                    val snap = db.collection("directory").document(username).get().await()
+                    if (!snap.exists()) return@runCatching
+                    val uid = snap.getString("userId").orEmpty()
+                    if (uid.isBlank()) return@runCatching
+                    val rawMap = snap.get("e2eeDevices") as? Map<*, *>
+                    val deviceMap = linkedMapOf<String, String>()
+                    rawMap?.forEach { (k, v) ->
+                        if (k is String && v is String && k.isNotBlank() && v.isNotBlank()) {
+                            deviceMap[k] = v
+                        }
+                    }
+                    if (deviceMap.isEmpty()) {
+                        val single = snap.getString("e2eePublicKey")
+                        if (!single.isNullOrBlank()) deviceMap["default"] = single
+                    }
+                    if (deviceMap.isNotEmpty()) {
+                        result[uid] = deviceMap
                     }
                 }
-                if (deviceMap.isEmpty()) {
-                    val single = snap.getString("e2eePublicKey")
-                    if (!single.isNullOrBlank()) deviceMap["default"] = single
-                }
-                if (deviceMap.isNotEmpty()) {
-                    result[uid] = deviceMap
-                }
             }
-        }
         return result
     }
 
@@ -474,8 +485,8 @@ class ChatRepository(private val db: FirebaseFirestore) {
                     put("initialsB", if (meIsA) peer.avatarInitials else me.avatarInitials)
                     val pA = if (meIsA) me.photoUrl else peer.photoUrl
                     val pB = if (meIsA) peer.photoUrl else me.photoUrl
-                    pA?.takeIf { it.isNotBlank() }?.let { put("photoUrlA", it) }
-                    pB?.takeIf { it.isNotBlank() }?.let { put("photoUrlB", it) }
+                    pA?.takeIf { it.isNotBlank() && it.length <= 80_000 }?.let { put("photoUrlA", it) }
+                    pB?.takeIf { it.isNotBlank() && it.length <= 80_000 }?.let { put("photoUrlB", it) }
                     put("lastMessagePreview", "Say hello to @${peer.username}")
                     put("lastMessageType", MessageType.NONE.name)
                     put("lastMessageSenderId", uid)
@@ -860,7 +871,7 @@ class ChatRepository(private val db: FirebaseFirestore) {
             put(if (conversation.userA == uid) "displayNameA" else "displayNameB", me.displayName)
             put(if (conversation.userA == uid) "usernameA" else "usernameB", me.username)
             put(if (conversation.userA == uid) "initialsA" else "initialsB", me.avatarInitials)
-            me.photoUrl?.takeIf { it.isNotBlank() }?.let { put(photoKey, it) }
+            me.photoUrl?.takeIf { it.isNotBlank() && it.length <= 80_000 }?.let { put(photoKey, it) }
         }
         return try {
             db.runBatch { batch ->

@@ -363,18 +363,22 @@ export async function registerE2eeDeviceKey(
   }
 }
 
-export async function getE2eeDevicesForUids(
-  uids: string[]
+export async function getE2eeDevicesForUsernames(
+  usernames: string[]
 ): Promise<Record<string, Record<string, string>>> {
   const firestore = requireDb();
   const out: Record<string, Record<string, string>> = {};
-  const unique = Array.from(new Set(uids.filter(Boolean)));
+  const unique = Array.from(
+    new Set(usernames.map((u) => normalizeUsername(u)).filter((u) => isValidUsername(u)))
+  ).slice(0, 50);
   await Promise.all(
-    unique.map(async (targetUid) => {
+    unique.map(async (username) => {
       try {
-        const snap = await getDoc(doc(firestore, "users", targetUid));
+        const snap = await getDoc(doc(firestore, "directory", username));
         if (!snap.exists()) return;
         const d = snap.data();
+        const targetUid = typeof d.userId === "string" ? d.userId : "";
+        if (!targetUid) return;
         const devices: Record<string, string> = {};
         if (d.e2eeDevices && typeof d.e2eeDevices === "object") {
           for (const [k, v] of Object.entries(d.e2eeDevices as Record<string, unknown>)) {
@@ -386,7 +390,7 @@ export async function getE2eeDevicesForUids(
         }
         if (Object.keys(devices).length > 0) out[targetUid] = devices;
       } catch {
-        // Skip unreadable user doc
+        // Skip unreadable directory doc
       }
     })
   );
@@ -1609,24 +1613,45 @@ export function observeCallLogs(
   uid: string,
   onData: (logs: CallLogEntry[]) => void
 ): Unsubscribe {
-  const q = collection(requireDb(), "users", uid, "callLogs");
+  const q = query(collection(requireDb(), "callLogs"), where("participantUids", "array-contains", uid));
   return onSnapshot(
     q,
     (snap) => {
       const list: CallLogEntry[] = snap.docs
         .map((docSnap) => {
           const d = docSnap.data();
+          const callerId = String(d.callerId || "");
+          const isOutgoing = callerId === uid;
+          const peerUid = isOutgoing ? String(d.calleeId || "") : callerId;
+          const participantUids = Array.isArray(d.participantUids) ? (d.participantUids as string[]) : [];
+          const convId =
+            participantUids.length === 2
+              ? [...participantUids].sort().join("_")
+              : conversationIdFor(uid, peerUid);
+          const rawStatus = String(d.status || "ENDED").toUpperCase();
+          const outcome: CallLogEntry["outcome"] =
+            rawStatus === "COMPLETED"
+              ? "CONNECTED"
+              : rawStatus === "MISSED" || rawStatus === "DECLINED" || rawStatus === "CANCELLED"
+                ? rawStatus
+                : "ENDED";
+          const durationSec = typeof d.durationSec === "number" ? d.durationSec : 0;
           return {
             id: docSnap.id,
-            conversationId: String(d.conversationId || ""),
-            peerUid: String(d.peerUid || ""),
-            peerName: String(d.peerName || "User"),
-            peerUsername: String(d.peerUsername || ""),
-            peerInitials: String(d.peerInitials || "KL"),
-            peerPhotoUrl: typeof d.peerPhotoUrl === "string" ? d.peerPhotoUrl : undefined,
-            direction: d.direction === "OUTGOING" ? "OUTGOING" : "INCOMING",
-            outcome: (d.outcome || "ENDED") as CallLogEntry["outcome"],
-            durationMs: typeof d.durationMs === "number" ? d.durationMs : 0,
+            conversationId: convId,
+            peerUid,
+            peerName: String(
+              (isOutgoing ? d.calleeDisplayName : d.callerDisplayName) || "KLYRO User"
+            ),
+            peerUsername: String((isOutgoing ? d.calleeUsername : d.callerUsername) || ""),
+            peerInitials: String((isOutgoing ? d.calleeInitials : d.callerInitials) || "KL"),
+            peerPhotoUrl:
+              typeof (isOutgoing ? d.calleePhotoUrl : d.callerPhotoUrl) === "string"
+                ? String(isOutgoing ? d.calleePhotoUrl : d.callerPhotoUrl)
+                : undefined,
+            direction: isOutgoing ? "OUTGOING" : "INCOMING",
+            outcome,
+            durationMs: Math.max(0, durationSec * 1000),
             createdAt: (d.createdAt as Timestamp | null) ?? null
           };
         })
@@ -1641,7 +1666,7 @@ export async function deleteCallLog(logId: string): Promise<void> {
   const uid = auth?.currentUser?.uid;
   if (!uid || !db || !logId) return;
   try {
-    await deleteDoc(doc(db, "users", uid, "callLogs", logId));
+    await deleteDoc(doc(db, "callLogs", logId));
   } catch {
     // Ignore offline
   }

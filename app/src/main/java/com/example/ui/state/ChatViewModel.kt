@@ -672,7 +672,9 @@ class ChatViewModel(
     ) {
         viewModelScope.launch {
             _isSendingMedia.value = true
-            val memberKeys = repository.getE2eeDevicesForUids(conversation.participantUids)
+            val memberKeys = repository.getE2eeDevicesForUsernames(
+                listOf(conversation.usernameA, conversation.usernameB)
+            )
             FreeCloudImageService.uploadEncryptedPhoto(
                 context = context,
                 uri = uri,
@@ -720,7 +722,9 @@ class ChatViewModel(
         viewModelScope.launch {
             _isSendingMedia.value = true
             showToast("Encrypting & uploading video…")
-            val memberKeys = repository.getE2eeDevicesForUids(conversation.participantUids)
+            val memberKeys = repository.getE2eeDevicesForUsernames(
+                listOf(conversation.usernameA, conversation.usernameB)
+            )
             FreeCloudVideoService.uploadEncryptedVideo(
                 context = context,
                 uri = uri,
@@ -767,7 +771,9 @@ class ChatViewModel(
         viewModelScope.launch {
             _isSendingMedia.value = true
             showToast("Encrypting & uploading file…")
-            val memberKeys = repository.getE2eeDevicesForUids(conversation.participantUids)
+            val memberKeys = repository.getE2eeDevicesForUsernames(
+                listOf(conversation.usernameA, conversation.usernameB)
+            )
             FreeCloudVideoService.uploadEncryptedFile(
                 context = context,
                 uri = uri,
@@ -967,7 +973,9 @@ class ChatViewModel(
     ) {
         viewModelScope.launch {
             _isSendingMedia.value = true
-            val memberKeys = repository.getE2eeDevicesForUids(group.memberUids)
+            val memberKeys = repository.getE2eeDevicesForUsernames(
+                group.members.values.mapNotNull { it["username"] as? String }
+            )
             FreeCloudImageService.uploadEncryptedPhoto(
                 context = context,
                 uri = uri,
@@ -1013,7 +1021,9 @@ class ChatViewModel(
         viewModelScope.launch {
             _isSendingMedia.value = true
             showToast("Encrypting & uploading video…")
-            val memberKeys = repository.getE2eeDevicesForUids(group.memberUids)
+            val memberKeys = repository.getE2eeDevicesForUsernames(
+                group.members.values.mapNotNull { it["username"] as? String }
+            )
             FreeCloudVideoService.uploadEncryptedVideo(
                 context = context,
                 uri = uri,
@@ -1058,7 +1068,9 @@ class ChatViewModel(
         viewModelScope.launch {
             _isSendingMedia.value = true
             showToast("Encrypting & uploading file…")
-            val memberKeys = repository.getE2eeDevicesForUids(group.memberUids)
+            val memberKeys = repository.getE2eeDevicesForUsernames(
+                group.members.values.mapNotNull { it["username"] as? String }
+            )
             FreeCloudVideoService.uploadEncryptedFile(
                 context = context,
                 uri = uri,
@@ -1111,7 +1123,9 @@ class ChatViewModel(
                 _isSendingMedia.value = false
                 return@launch
             }
-            val memberKeys = repository.getE2eeDevicesForUids(group.memberUids)
+            val memberKeys = repository.getE2eeDevicesForUsernames(
+                group.members.values.mapNotNull { it["username"] as? String }
+            )
             val cek = com.example.security.KlyroMediaCrypto.generateContentKey()
             val encBytes = com.example.security.KlyroMediaCrypto.encryptBytes(plainBytes, cek)
             val encB64 = android.util.Base64.encodeToString(encBytes, android.util.Base64.NO_WRAP)
@@ -1346,7 +1360,9 @@ class ChatViewModel(
                 _isSendingMedia.value = false
                 return@launch
             }
-            val memberKeys = repository.getE2eeDevicesForUids(conversation.participantUids)
+            val memberKeys = repository.getE2eeDevicesForUsernames(
+                listOf(conversation.usernameA, conversation.usernameB)
+            )
             val cek = com.example.security.KlyroMediaCrypto.generateContentKey()
             val encBytes = com.example.security.KlyroMediaCrypto.encryptBytes(plainBytes, cek)
             val encB64 = android.util.Base64.encodeToString(encBytes, android.util.Base64.NO_WRAP)

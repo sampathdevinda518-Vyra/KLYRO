@@ -107,7 +107,7 @@ interface ChatWorkspaceProps {
   onViewProfile: (target: ViewedUserProfile) => void;
   onAddStory: () => void;
   onOpenStoryGroup: (group: StoryGroup) => void;
-  onFetchE2eeDevices: (uids: string[]) => Promise<Record<string, Record<string, string>>>;
+  onFetchE2eeDevices: (usernames: string[]) => Promise<Record<string, Record<string, string>>>;
   onSendText: (text: string, replyTo?: ReplyTarget | null) => Promise<void>;
   onSendImage: (
     payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string } & Partial<EncryptedUploadMeta>,
@@ -416,10 +416,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setReplyTarget(null);
   };
 
-  const getParticipantUids = (): string[] => {
-    if (activeConv) return activeConv.participantUids;
-    if (activeGroup) return activeGroup.memberUids;
-    return [profile.userId];
+  const getParticipantUsernames = (): string[] => {
+    if (activeConv) return [activeConv.usernameA, activeConv.usernameB];
+    if (activeGroup) return Object.values(activeGroup.members).map((m) => m.username);
+    return [profile.username];
   };
 
   const handlePhotoFile = async (file: File) => {
@@ -427,7 +427,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setSendingMedia(true);
     onNotify("Encrypting & uploading photo…");
     try {
-      const devices = await onFetchE2eeDevices(getParticipantUids());
+      const devices = await onFetchE2eeDevices(getParticipantUsernames());
       const uploaded = await uploadEncryptedPhoto(file, activeThreadId, profile.userId, devices);
       const caption = draft.trim() || undefined;
       const rep = replyTarget;
@@ -447,7 +447,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setSendingMedia(true);
     onNotify("Encrypting & uploading video…");
     try {
-      const devices = await onFetchE2eeDevices(getParticipantUids());
+      const devices = await onFetchE2eeDevices(getParticipantUsernames());
       const uploaded = await uploadEncryptedVideo(file, activeThreadId, profile.userId, devices);
       const caption = draft.trim() || undefined;
       const rep = replyTarget;
@@ -467,7 +467,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setSendingMedia(true);
     onNotify("Encrypting & uploading file…");
     try {
-      const devices = await onFetchE2eeDevices(getParticipantUids());
+      const devices = await onFetchE2eeDevices(getParticipantUsernames());
       const uploaded = await uploadEncryptedFile(file, activeThreadId, profile.userId, devices);
       const caption = draft.trim() || undefined;
       const rep = replyTarget;
@@ -553,7 +553,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     if (!voicePreview || !hasActiveThread || !activeThreadId) return;
     setSendingMedia(true);
     try {
-      const devices = await onFetchE2eeDevices(getParticipantUids());
+      const devices = await onFetchE2eeDevices(getParticipantUsernames());
       const encrypted = await encryptVoiceBase64(
         voicePreview.base64,
         voicePreview.mime,

@@ -15,7 +15,7 @@ import {
   editGroupMessage,
   editMessage,
   friendlyFirestoreMessage,
-  getE2eeDevicesForUids,
+  getE2eeDevicesForUsernames,
   leaveGroup,
   lookupByUsername,
   markGroupMessagesRead,
@@ -677,7 +677,7 @@ export const App: React.FC = () => {
             onViewProfile={(target) => setViewedProfile(target)}
             onAddStory={() => setShowCreateStory(true)}
             onOpenStoryGroup={(group) => setActiveStoryAuthorId(group.authorId)}
-            onFetchE2eeDevices={(uids) => getE2eeDevicesForUids(uids)}
+            onFetchE2eeDevices={(usernames) => getE2eeDevicesForUsernames(usernames)}
             onSendText={async (text, replyTo) => {
               if (activeConv) await sendTextMessage(activeConv, profile, text, replyTo);
               else if (activeGroup) await sendGroupTextMessage(activeGroup, profile, text, replyTo);
