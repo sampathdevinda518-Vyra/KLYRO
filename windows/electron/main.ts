@@ -229,19 +229,21 @@ if (!gotLock) {
 function resolveIconPath(): string {
   const candidates = process.platform === "win32"
     ? [
-        path.join(process.resourcesPath || "", "build", "icon.ico"),
-        path.join(__dirname, "..", "build", "icon.ico"),
-        path.join(process.resourcesPath || "", "build", "icon.png"),
-        path.join(__dirname, "..", "build", "icon.png")
+        path.join(process.resourcesPath || "", "resources", "icon.ico"),
+        path.join(__dirname, "..", "resources", "icon.ico"),
+        path.join(process.resourcesPath || "", "resources", "icon.png"),
+        path.join(__dirname, "..", "resources", "icon.png"),
+        path.join(__dirname, "..", "dist", "assets", "klyro_icon.png")
       ]
     : [
-        path.join(process.resourcesPath || "", "build", "icon.png"),
-        path.join(__dirname, "..", "build", "icon.png")
+        path.join(process.resourcesPath || "", "resources", "icon.png"),
+        path.join(__dirname, "..", "resources", "icon.png"),
+        path.join(__dirname, "..", "dist", "assets", "klyro_icon.png")
       ];
   for (const candidate of candidates) {
     if (candidate && fs.existsSync(candidate)) return candidate;
   }
-  return path.join(__dirname, "..", "build", "icon.png");
+  return path.join(__dirname, "..", "resources", "icon.png");
 }
 
 function showMainWindow(): void {

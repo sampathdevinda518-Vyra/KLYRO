@@ -206,6 +206,7 @@ jobs:
           REPO_OWNER: ${{ needs.prepare.outputs.owner }}
           REPO_NAME: ${{ needs.prepare.outputs.repo }}
         run: |
+          ls -lh resources/icon.ico resources/icon.png
           npm run build
           npx electron-builder --win nsis --x64 --publish never -c.publish.provider=github -c.publish.owner="$REPO_OWNER" -c.publish.repo="$REPO_NAME"
 

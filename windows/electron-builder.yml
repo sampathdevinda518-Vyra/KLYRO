@@ -3,19 +3,19 @@ productName: KLYRO
 copyright: Copyright © 2026 KLYRO
 directories:
   output: dist-electron-build
-  buildResources: build
+  buildResources: resources
 files:
   - dist/**/*
   - dist-electron/**/*
-  - build/icon.ico
-  - build/icon.png
+  - resources/icon.ico
+  - resources/icon.png
   - update-config.json
   - package.json
 extraResources:
-  - from: build/icon.ico
-    to: build/icon.ico
-  - from: build/icon.png
-    to: build/icon.png
+  - from: resources/icon.ico
+    to: resources/icon.ico
+  - from: resources/icon.png
+    to: resources/icon.png
 win:
   target:
     - target: nsis
@@ -24,7 +24,7 @@ win:
     - target: portable
       arch:
         - x64
-  icon: build/icon.ico
+  icon: icon.ico
 nsis:
   artifactName: "${productName}-Setup-${version}-${arch}.${ext}"
   oneClick: false
@@ -34,9 +34,9 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: KLYRO
   uninstallDisplayName: KLYRO Desktop
-  installerIcon: build/icon.ico
-  uninstallerIcon: build/icon.ico
-  installerHeaderIcon: build/icon.ico
+  installerIcon: icon.ico
+  uninstallerIcon: icon.ico
+  installerHeaderIcon: icon.ico
 portable:
   artifactName: "${productName}-Portable-${version}-${arch}.${ext}"
 publish:
