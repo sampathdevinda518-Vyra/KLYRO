@@ -11,17 +11,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.media.FreeCloudImageService
 import com.example.media.MediaCompression
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CrimsonDeep
@@ -46,11 +50,17 @@ fun ChatAvatar(
     } else {
         Brush.linearGradient(listOf(ObsidianSurfaceHighest, CrimsonContainer.copy(alpha = 0.5f)))
     }
-    val bitmap = remember(photoUrl) {
-        if (!photoUrl.isNullOrBlank()) {
-            MediaCompression.decodeImageBitmap("avatar_${photoUrl.hashCode()}", photoUrl)
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoUrl) {
+        val raw = photoUrl?.trim().orEmpty()
+        if (raw.isEmpty()) {
+            value = null
+            return@produceState
+        }
+        val cacheKey = "avatar_${raw.hashCode()}"
+        value = if (raw.startsWith("https://") || raw.startsWith("http://")) {
+            FreeCloudImageService.loadRemoteBitmap(cacheKey, raw)
         } else {
-            null
+            MediaCompression.decodeImageBitmap(cacheKey, raw)
         }
     }
 
@@ -67,11 +77,13 @@ fun ChatAvatar(
                     shape = CircleShape
                 )
         ) {
-            if (bitmap != null) {
+            val loaded = bitmap
+            if (loaded != null) {
                 Image(
-                    bitmap = bitmap,
+                    bitmap = loaded,
                     contentDescription = "Profile photo",
                     contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {

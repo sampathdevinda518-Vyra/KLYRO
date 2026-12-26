@@ -462,6 +462,8 @@ select {
   display: flex;
   align-items: flex-end;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   animation: bubbleIn 0.16s ease-out;
 }
 .msg-row.mine {
@@ -470,13 +472,23 @@ select {
 
 .msg-bubble {
   max-width: min(68%, 480px);
+  min-width: 0;
+  box-sizing: border-box;
   padding: 11px 18px;
   border-radius: 26px;
   font-size: 14.5px;
   line-height: 1.42;
+  overflow-wrap: anywhere;
   word-wrap: break-word;
+  word-break: break-word;
   white-space: pre-wrap;
   position: relative;
+}
+.msg-bubble > span:not(.msg-meta) {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 .msg-bubble.inline-text {
   display: inline-flex;
@@ -484,6 +496,7 @@ select {
   flex-wrap: wrap;
   gap: 10px;
   row-gap: 4px;
+  max-width: 100%;
 }
 .msg-bubble.mine {
   background: linear-gradient(135deg, #f20f16 0%, #9e0b10 100%);
@@ -1362,6 +1375,7 @@ select {
 .msg-block {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   max-width: min(72%, 520px);
   position: relative;
 }
@@ -1653,5 +1667,119 @@ select {
 /* Inline filter pills wrap neatly on smaller widths */
 .filter-pill-row {
   flex-wrap: wrap;
+}
+
+/* Horizontal sliding tabs (Chats / Stories / Calls / Settings) */
+.sidebar-tabs-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+.sidebar-tabs-track {
+  display: flex;
+  width: 400%;
+  flex: 1;
+  min-height: 0;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+.sidebar-tab-panel {
+  width: 25%;
+  min-width: 25%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Date group header inside Calls tab */
+.call-date-header {
+  padding: 10px 6px 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #a1a1aa;
+}
+
+/* Clickable avatar reset */
+.avatar-click-btn {
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.12s ease;
+}
+.avatar-click-btn:hover {
+  transform: scale(1.06);
+}
+
+/* Encrypted file attachment card inside bubble */
+.file-msg-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  min-width: 210px;
+  max-width: 300px;
+  margin-bottom: 4px;
+}
+.msg-bubble.peer .file-msg-card {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+.file-msg-info {
+  flex: 1;
+  min-width: 0;
+}
+.file-msg-name {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-msg-sub {
+  font-size: 11px;
+  opacity: 0.78;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Crisp HD lightbox image rendering */
+.lightbox-img-crisp {
+  max-width: 90vw;
+  max-height: 90vh;
+  border-radius: 14px;
+  object-fit: contain;
+  image-rendering: auto;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.65);
+}
+
+/* Encrypted media loading/decrypting placeholder */
+.enc-media-placeholder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.24);
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.8);
+  min-width: 190px;
 }
 

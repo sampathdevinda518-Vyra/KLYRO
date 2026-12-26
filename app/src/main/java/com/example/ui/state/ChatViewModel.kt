@@ -287,8 +287,15 @@ class ChatViewModel(
     private val _profileError = MutableStateFlow<String?>(null)
     val profileError: StateFlow<String?> = _profileError.asStateFlow()
 
-    private val _lightboxImage = MutableStateFlow<String?>(null)
-    val lightboxImage: StateFlow<String?> = _lightboxImage.asStateFlow()
+    data class LightboxPayload(
+        val source: String,
+        val chatId: String? = null,
+        val isEncrypted: Boolean = false,
+        val encKeys: Map<String, Map<String, String>> = emptyMap()
+    )
+
+    private val _lightboxPayload = MutableStateFlow<LightboxPayload?>(null)
+    val lightboxPayload: StateFlow<LightboxPayload?> = _lightboxPayload.asStateFlow()
 
     private val _lightboxVideoUrl = MutableStateFlow<String?>(null)
     val lightboxVideoUrl: StateFlow<String?> = _lightboxVideoUrl.asStateFlow()
@@ -401,7 +408,7 @@ class ChatViewModel(
         presenceHeartbeatJob = viewModelScope.launch {
             while (true) {
                 repository.setPresence(true)
-                delay(35_000L)
+                delay(25_000L)
             }
         }
     }
@@ -458,18 +465,25 @@ class ChatViewModel(
         }
     }
 
+    fun ensureE2eeRegistered(context: Context, profile: UserProfile) {
+        FreeCloudImageService.initContext(context)
+        viewModelScope.launch {
+            repository.registerE2eeDeviceKey(context, profile)
+        }
+    }
+
     fun updateProfilePhoto(context: Context, current: UserProfile, uri: Uri) {
         viewModelScope.launch {
             _isSavingProfile.value = true
             _profileError.value = null
-            MediaCompression.compressAvatarToDataUrl(context, uri)
-                .onSuccess { dataUrl ->
-                    repository.updateProfilePhoto(current, dataUrl)
+            FreeCloudImageService.uploadAvatar(context, uri)
+                .onSuccess { photoUrl ->
+                    repository.updateProfilePhoto(current, photoUrl)
                         .onFailure { _profileError.value = friendlyFirestoreMessage(it, "users/${current.userId}") }
                         .onSuccess { showToast("Profile photo updated!") }
                 }
                 .onFailure { err ->
-                    _profileError.value = err.message ?: "Could not compress profile photo."
+                    _profileError.value = err.message ?: "Could not upload profile photo."
                 }
             _isSavingProfile.value = false
         }
@@ -658,32 +672,38 @@ class ChatViewModel(
     ) {
         viewModelScope.launch {
             _isSendingMedia.value = true
-            FreeCloudImageService.uploadImage(context, uri)
-                .onSuccess { uploaded ->
-                    val sendResult = when (uploaded) {
-                        is UploadedPhoto.CloudUrl -> repository.sendImageMessage(
-                            conversation = conversation,
-                            me = me,
-                            imageUrl = uploaded.url,
-                            mime = uploaded.mime,
-                            caption = caption,
-                            replyTo = replyTo
-                        )
-                        is UploadedPhoto.FirestoreFallback -> repository.sendImageMessage(
-                            conversation = conversation,
-                            me = me,
-                            imageBase64 = uploaded.base64,
-                            mime = uploaded.mime,
-                            caption = caption,
-                            replyTo = replyTo
-                        )
-                    }
-                    sendResult.onFailure {
+            val memberKeys = repository.getE2eeDevicesForUids(conversation.participantUids)
+            FreeCloudImageService.uploadEncryptedPhoto(
+                context = context,
+                uri = uri,
+                chatId = conversation.id,
+                myUid = me.userId,
+                memberDeviceKeys = memberKeys
+            )
+                .onSuccess { enc ->
+                    val encExtras = mapOf<String, Any>(
+                        "isEncrypted" to true,
+                        "encVersion" to com.example.security.KlyroMediaCrypto.ENC_VERSION,
+                        "encMime" to enc.encMime,
+                        "encFileName" to enc.encFileName,
+                        "encSize" to enc.encSize,
+                        "encKeys" to enc.encKeys
+                    )
+                    repository.sendImageMessage(
+                        conversation = conversation,
+                        me = me,
+                        imageUrl = enc.url,
+                        imageBase64 = enc.fallbackBase64,
+                        mime = "application/octet-stream",
+                        caption = caption,
+                        replyTo = replyTo,
+                        encryptionExtras = encExtras
+                    ).onFailure {
                         showToast(friendlyFirestoreMessage(it, "conversations/${conversation.id}/messages"))
                     }
                 }
                 .onFailure { err ->
-                    showToast(err.message ?: "Could not upload photo.")
+                    showToast(err.message ?: "Could not encrypt & upload photo.")
                 }
             _isSendingMedia.value = false
         }
@@ -699,23 +719,86 @@ class ChatViewModel(
     ) {
         viewModelScope.launch {
             _isSendingMedia.value = true
-            showToast("Uploading video…")
-            FreeCloudVideoService.uploadVideo(context, uri)
-                .onSuccess { uploaded ->
+            showToast("Encrypting & uploading video…")
+            val memberKeys = repository.getE2eeDevicesForUids(conversation.participantUids)
+            FreeCloudVideoService.uploadEncryptedVideo(
+                context = context,
+                uri = uri,
+                chatId = conversation.id,
+                myUid = me.userId,
+                memberDeviceKeys = memberKeys
+            )
+                .onSuccess { enc ->
+                    val encExtras = mapOf<String, Any>(
+                        "isEncrypted" to true,
+                        "encVersion" to com.example.security.KlyroMediaCrypto.ENC_VERSION,
+                        "encMime" to enc.encMime,
+                        "encFileName" to enc.encFileName,
+                        "encSize" to enc.encSize,
+                        "encKeys" to enc.encKeys
+                    )
                     repository.sendVideoMessage(
                         conversation = conversation,
                         me = me,
-                        videoUrl = uploaded.url,
-                        videoMime = uploaded.mime,
-                        durationMs = uploaded.durationMs,
+                        videoUrl = enc.url,
+                        videoMime = enc.encMime,
+                        durationMs = enc.durationMs,
                         caption = caption,
+                        replyTo = replyTo,
+                        encryptionExtras = encExtras
+                    ).onFailure {
+                        showToast(friendlyFirestoreMessage(it, "conversations/${conversation.id}/messages"))
+                    }
+                }
+                .onFailure { err ->
+                    showToast(err.message ?: "Could not encrypt & upload video.")
+                }
+            _isSendingMedia.value = false
+        }
+    }
+
+    fun sendFile(
+        context: Context,
+        uri: Uri,
+        conversation: Conversation,
+        me: UserProfile,
+        replyTo: ReplyTarget? = null
+    ) {
+        viewModelScope.launch {
+            _isSendingMedia.value = true
+            showToast("Encrypting & uploading file…")
+            val memberKeys = repository.getE2eeDevicesForUids(conversation.participantUids)
+            FreeCloudVideoService.uploadEncryptedFile(
+                context = context,
+                uri = uri,
+                chatId = conversation.id,
+                myUid = me.userId,
+                memberDeviceKeys = memberKeys
+            )
+                .onSuccess { enc ->
+                    val encExtras = mapOf<String, Any>(
+                        "isEncrypted" to true,
+                        "encVersion" to com.example.security.KlyroMediaCrypto.ENC_VERSION,
+                        "encMime" to enc.encMime,
+                        "encFileName" to enc.encFileName,
+                        "encSize" to enc.encSize,
+                        "encKeys" to enc.encKeys
+                    )
+                    repository.sendFileMessage(
+                        conversation = conversation,
+                        me = me,
+                        fileUrl = enc.url,
+                        fileName = enc.encFileName,
+                        fileMime = enc.encMime,
+                        fileSize = enc.encSize,
+                        encryptionExtras = encExtras,
                         replyTo = replyTo
                     ).onFailure {
                         showToast(friendlyFirestoreMessage(it, "conversations/${conversation.id}/messages"))
                     }
                 }
                 .onFailure { err ->
-                    showToast(err.message ?: "Could not upload video.")
+                    showToast(err.message ?: "Could not encrypt & upload file.")
                 }
             _isSendingMedia.value = false
         }
@@ -884,19 +967,25 @@ class ChatViewModel(
     ) {
         viewModelScope.launch {
             _isSendingMedia.value = true
-            FreeCloudImageService.uploadImage(context, uri)
-                .onSuccess { uploaded ->
+            val memberKeys = repository.getE2eeDevicesForUids(group.memberUids)
+            FreeCloudImageService.uploadEncryptedPhoto(
+                context = context,
+                uri = uri,
+                chatId = group.id,
+                myUid = me.userId,
+                memberDeviceKeys = memberKeys
+            )
+                .onSuccess { enc ->
                     val extra = buildMap<String, Any> {
-                        when (uploaded) {
-                            is UploadedPhoto.CloudUrl -> {
-                                put("imageUrl", uploaded.url)
-                                put("imageMime", uploaded.mime)
-                            }
-                            is UploadedPhoto.FirestoreFallback -> {
-                                put("imageBase64", uploaded.base64)
-                                put("imageMime", uploaded.mime)
-                            }
-                        }
+                        enc.url?.let { put("imageUrl", it) }
+                        enc.fallbackBase64?.let { put("imageBase64", it) }
+                        put("imageMime", "application/octet-stream")
+                        put("isEncrypted", true)
+                        put("encVersion", com.example.security.KlyroMediaCrypto.ENC_VERSION)
+                        put("encMime", enc.encMime)
+                        put("encFileName", enc.encFileName)
+                        put("encSize", enc.encSize)
+                        put("encKeys", enc.encKeys)
                         caption?.trim()?.takeIf { it.isNotEmpty() }?.let { put("text", it.take(2000)) }
                     }
                     groupsRepository.sendGroupMessage(
@@ -908,7 +997,7 @@ class ChatViewModel(
                         replyTo = replyTo
                     ).onFailure { showToast(friendlyFirestoreMessage(it, "groups/${group.id}/messages")) }
                 }
-                .onFailure { showToast(it.message ?: "Could not upload photo.") }
+                .onFailure { showToast(it.message ?: "Could not encrypt & upload photo.") }
             _isSendingMedia.value = false
         }
     }
@@ -923,13 +1012,26 @@ class ChatViewModel(
     ) {
         viewModelScope.launch {
             _isSendingMedia.value = true
-            showToast("Uploading video…")
-            FreeCloudVideoService.uploadVideo(context, uri)
-                .onSuccess { uploaded ->
+            showToast("Encrypting & uploading video…")
+            val memberKeys = repository.getE2eeDevicesForUids(group.memberUids)
+            FreeCloudVideoService.uploadEncryptedVideo(
+                context = context,
+                uri = uri,
+                chatId = group.id,
+                myUid = me.userId,
+                memberDeviceKeys = memberKeys
+            )
+                .onSuccess { enc ->
                     val extra = buildMap<String, Any> {
-                        put("videoUrl", uploaded.url)
-                        put("videoMime", uploaded.mime)
-                        put("videoDurationMs", uploaded.durationMs.coerceIn(0L, 600_000L))
+                        put("videoUrl", enc.url)
+                        put("videoMime", enc.encMime)
+                        put("videoDurationMs", enc.durationMs.coerceIn(0L, 600_000L))
+                        put("isEncrypted", true)
+                        put("encVersion", com.example.security.KlyroMediaCrypto.ENC_VERSION)
+                        put("encMime", enc.encMime)
+                        put("encFileName", enc.encFileName)
+                        put("encSize", enc.encSize)
+                        put("encKeys", enc.encKeys)
                         caption?.trim()?.takeIf { it.isNotEmpty() }?.let { put("text", it.take(2000)) }
                     }
                     groupsRepository.sendGroupMessage(
@@ -941,21 +1043,95 @@ class ChatViewModel(
                         replyTo = replyTo
                     ).onFailure { showToast(friendlyFirestoreMessage(it, "groups/${group.id}/messages")) }
                 }
-                .onFailure { showToast(it.message ?: "Could not upload video.") }
+                .onFailure { showToast(it.message ?: "Could not encrypt & upload video.") }
             _isSendingMedia.value = false
         }
     }
 
-    fun sendGroupVoicePreview(group: GroupChat, me: UserProfile, replyTo: ReplyTarget? = null) {
+    fun sendGroupFile(
+        context: Context,
+        uri: Uri,
+        group: GroupChat,
+        me: UserProfile,
+        replyTo: ReplyTarget? = null
+    ) {
+        viewModelScope.launch {
+            _isSendingMedia.value = true
+            showToast("Encrypting & uploading file…")
+            val memberKeys = repository.getE2eeDevicesForUids(group.memberUids)
+            FreeCloudVideoService.uploadEncryptedFile(
+                context = context,
+                uri = uri,
+                chatId = group.id,
+                myUid = me.userId,
+                memberDeviceKeys = memberKeys
+            )
+                .onSuccess { enc ->
+                    val extra = buildMap<String, Any> {
+                        put("fileUrl", enc.url)
+                        put("fileName", enc.encFileName)
+                        put("fileMime", enc.encMime)
+                        put("fileSize", enc.encSize)
+                        put("isEncrypted", true)
+                        put("encVersion", com.example.security.KlyroMediaCrypto.ENC_VERSION)
+                        put("encMime", enc.encMime)
+                        put("encFileName", enc.encFileName)
+                        put("encSize", enc.encSize)
+                        put("encKeys", enc.encKeys)
+                    }
+                    groupsRepository.sendGroupMessage(
+                        group = group,
+                        me = me,
+                        type = MessageType.FILE,
+                        preview = "File: ${enc.encFileName.take(100)}",
+                        extraFields = extra,
+                        replyTo = replyTo
+                    ).onFailure { showToast(friendlyFirestoreMessage(it, "groups/${group.id}/messages")) }
+                }
+                .onFailure { showToast(it.message ?: "Could not encrypt & upload file.") }
+            _isSendingMedia.value = false
+        }
+    }
+
+    fun sendGroupVoicePreview(
+        context: Context,
+        group: GroupChat,
+        me: UserProfile,
+        replyTo: ReplyTarget? = null
+    ) {
         val current = _voiceDraft.value as? VoiceDraftState.Preview ?: return
         val note = current.note
         viewModelScope.launch {
             _isSendingMedia.value = true
             voiceNoteManager.stopPlayback()
-            val extra = mapOf(
-                "audioBase64" to note.base64,
+            val plainBytes = runCatching { android.util.Base64.decode(note.base64, android.util.Base64.DEFAULT) }
+                .getOrNull()
+            if (plainBytes == null) {
+                showToast("Could not prepare voice note.")
+                _isSendingMedia.value = false
+                return@launch
+            }
+            val memberKeys = repository.getE2eeDevicesForUids(group.memberUids)
+            val cek = com.example.security.KlyroMediaCrypto.generateContentKey()
+            val encBytes = com.example.security.KlyroMediaCrypto.encryptBytes(plainBytes, cek)
+            val encB64 = android.util.Base64.encodeToString(encBytes, android.util.Base64.NO_WRAP)
+            val encKeys = com.example.security.KlyroMediaCrypto.wrapContentKeyForDevices(
+                context = context,
+                chatId = group.id,
+                cek = cek,
+                myUid = me.userId,
+                peerDevicePublicKeys = memberKeys
+            )
+            val extra = mapOf<String, Any>(
+                "audioBase64" to encB64,
                 "audioDurationMs" to note.durationMs.coerceIn(0L, 180_000L),
-                "waveform" to note.waveform.take(64).map { it.coerceIn(0.05, 1.0) }
+                "waveform" to note.waveform.take(64).map { it.coerceIn(0.05, 1.0) },
+                "isEncrypted" to true,
+                "encVersion" to com.example.security.KlyroMediaCrypto.ENC_VERSION,
+                "encMime" to "audio/mp4",
+                "encFileName" to "voice_note.m4a",
+                "encSize" to plainBytes.size.toLong(),
+                "encKeys" to encKeys
             )
             groupsRepository.sendGroupMessage(
                 group = group,
@@ -1152,19 +1328,51 @@ class ChatViewModel(
         voiceNoteManager.togglePreviewFile(PREVIEW_PLAY_KEY, current.note.file, current.note.durationMs)
     }
 
-    fun sendVoicePreview(conversation: Conversation, me: UserProfile, replyTo: ReplyTarget? = null) {
+    fun sendVoicePreview(
+        context: Context,
+        conversation: Conversation,
+        me: UserProfile,
+        replyTo: ReplyTarget? = null
+    ) {
         val current = _voiceDraft.value as? VoiceDraftState.Preview ?: return
         val note = current.note
         viewModelScope.launch {
             _isSendingMedia.value = true
             voiceNoteManager.stopPlayback()
+            val plainBytes = runCatching { android.util.Base64.decode(note.base64, android.util.Base64.DEFAULT) }
+                .getOrNull()
+            if (plainBytes == null) {
+                showToast("Could not prepare voice note.")
+                _isSendingMedia.value = false
+                return@launch
+            }
+            val memberKeys = repository.getE2eeDevicesForUids(conversation.participantUids)
+            val cek = com.example.security.KlyroMediaCrypto.generateContentKey()
+            val encBytes = com.example.security.KlyroMediaCrypto.encryptBytes(plainBytes, cek)
+            val encB64 = android.util.Base64.encodeToString(encBytes, android.util.Base64.NO_WRAP)
+            val encKeys = com.example.security.KlyroMediaCrypto.wrapContentKeyForDevices(
+                context = context,
+                chatId = conversation.id,
+                cek = cek,
+                myUid = me.userId,
+                peerDevicePublicKeys = memberKeys
+            )
+            val encExtras = mapOf<String, Any>(
+                "isEncrypted" to true,
+                "encVersion" to com.example.security.KlyroMediaCrypto.ENC_VERSION,
+                "encMime" to "audio/mp4",
+                "encFileName" to "voice_note.m4a",
+                "encSize" to plainBytes.size.toLong(),
+                "encKeys" to encKeys
+            )
             repository.sendVoiceMessage(
                 conversation = conversation,
                 me = me,
-                audioBase64 = note.base64,
+                audioBase64 = encB64,
                 durationMs = note.durationMs,
                 waveform = note.waveform,
-                replyTo = replyTo
+                replyTo = replyTo,
+                encryptionExtras = encExtras
             ).onSuccess {
                 note.file.delete()
                 _voiceDraft.value = VoiceDraftState.Idle
@@ -1175,9 +1383,28 @@ class ChatViewModel(
         }
     }
 
-    fun toggleVoicePlay(message: ChatMessage) {
+    fun toggleVoicePlay(context: Context, chatId: String, message: ChatMessage) {
         val audio = message.audioBase64 ?: return
-        voiceNoteManager.togglePlay(message.id, audio, message.audioDurationMs ?: 0L)
+        if (!message.isEncrypted) {
+            voiceNoteManager.togglePlay(message.id, audio, message.audioDurationMs ?: 0L)
+            return
+        }
+        val myUid = Firebase.auth.currentUser?.uid ?: return
+        viewModelScope.launch {
+            val plain = FreeCloudImageService.downloadAndDecryptBytes(
+                context = context,
+                source = audio,
+                chatId = chatId,
+                myUid = myUid,
+                encKeys = message.encKeys,
+                maxBytes = 2 * 1024 * 1024
+            )
+            if (plain != null) {
+                voiceNoteManager.togglePlayBytes(message.id, plain, message.audioDurationMs ?: 0L)
+            } else {
+                showToast("Unable to decrypt voice note on this device.")
+            }
+        }
     }
 
     fun seekVoice(messageId: String, fraction: Float) {
@@ -1187,8 +1414,22 @@ class ChatViewModel(
     }
 
     // --- Lightboxes, profile modal & toast ---
-    fun openLightbox(base64: String) { _lightboxImage.value = base64 }
-    fun closeLightbox() { _lightboxImage.value = null }
+    fun openLightbox(source: String) {
+        _lightboxPayload.value = LightboxPayload(source = source)
+    }
+    fun openEncryptedLightbox(
+        source: String,
+        chatId: String,
+        encKeys: Map<String, Map<String, String>>
+    ) {
+        _lightboxPayload.value = LightboxPayload(
+            source = source,
+            chatId = chatId,
+            isEncrypted = true,
+            encKeys = encKeys
+        )
+    }
+    fun closeLightbox() { _lightboxPayload.value = null }
     fun openVideoLightbox(url: String) { _lightboxVideoUrl.value = url }
     fun closeVideoLightbox() { _lightboxVideoUrl.value = null }
     fun viewProfile(profile: ViewedUserProfile) { _viewedProfile.value = profile }

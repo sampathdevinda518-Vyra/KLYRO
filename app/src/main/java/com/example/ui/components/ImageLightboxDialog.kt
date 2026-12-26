@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -54,16 +55,21 @@ import com.example.ui.theme.CrimsonPrimary
 import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 @Composable
 fun ImageLightboxDialog(
     imageSource: String,
+    isEncrypted: Boolean = false,
+    chatId: String? = null,
+    encKeys: Map<String, Map<String, String>> = emptyMap(),
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     var retryTick by remember { mutableIntStateOf(0) }
     val loadState by produceState<PhotoLoadState>(
-        initialValue = if (!imageSource.startsWith("https://")) {
+        initialValue = if (!isEncrypted && !imageSource.startsWith("https://")) {
             MediaCompression.decodeImageBitmap(imageSource.hashCode().toString(), imageSource)
                 ?.let { PhotoLoadState.Loaded(it) }
                 ?: PhotoLoadState.Loading
@@ -71,15 +77,28 @@ fun ImageLightboxDialog(
             PhotoLoadState.Loading
         },
         key1 = imageSource,
-        key2 = retryTick
+        key2 = isEncrypted,
+        key3 = retryTick
     ) {
         if (retryTick > 0) value = PhotoLoadState.Loading
-        value = FreeCloudImageService.loadImageState(
-            context = context,
-            cacheKey = imageSource.hashCode().toString(),
-            source = imageSource,
-            forceRefresh = retryTick > 0
-        )
+        value = if (isEncrypted && !chatId.isNullOrBlank()) {
+            val myUid = Firebase.auth.currentUser?.uid.orEmpty()
+            FreeCloudImageService.loadEncryptedImageState(
+                context = context,
+                cacheKey = "enc_${chatId}_${imageSource.hashCode()}",
+                source = imageSource,
+                chatId = chatId,
+                myUid = myUid,
+                encKeys = encKeys
+            )
+        } else {
+            FreeCloudImageService.loadImageState(
+                context = context,
+                cacheKey = imageSource.hashCode().toString(),
+                source = imageSource,
+                forceRefresh = retryTick > 0
+            )
+        }
     }
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
@@ -120,6 +139,7 @@ fun ImageLightboxDialog(
                     bitmap = state.bitmap,
                     contentDescription = "Full screen photo preview",
                     contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {

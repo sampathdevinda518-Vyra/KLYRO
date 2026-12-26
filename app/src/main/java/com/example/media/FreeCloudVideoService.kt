@@ -172,4 +172,143 @@ object FreeCloudVideoService {
             conn.disconnect()
         }
     }
+
+    data class EncryptedFileUpload(
+        val url: String,
+        val encMime: String,
+        val encFileName: String,
+        val encSize: Long,
+        val durationMs: Long = 0L,
+        val encKeys: Map<String, Map<String, String>>
+    )
+
+    suspend fun uploadEncryptedVideo(
+        context: Context,
+        uri: Uri,
+        chatId: String,
+        myUid: String,
+        memberDeviceKeys: Map<String, Map<String, String>>
+    ): Result<EncryptedFileUpload> = withContext(Dispatchers.IO) {
+        val mime = context.contentResolver.getType(uri)
+            ?.takeIf { it.startsWith("video/") }
+            ?.take(60)
+            ?: "video/mp4"
+        val ext = when {
+            mime.contains("webm") -> "webm"
+            mime.contains("quicktime") || mime.contains("mov") -> "mov"
+            mime.contains("3gpp") -> "3gp"
+            else -> "mp4"
+        }
+        val plainFile = File(context.cacheDir, "klyro_vid_plain_${UUID.randomUUID()}.$ext")
+        val encFile = File(context.cacheDir, "klyro_vid_enc_${UUID.randomUUID()}.enc")
+        try {
+            val plainBytes = readUriBounded(context, uri, MAX_VIDEO_BYTES - 1024L)
+                ?: return@withContext Result.failure(IllegalArgumentException("Video must be under 30 MB."))
+            plainFile.writeBytes(plainBytes)
+            val durationMs = extractDurationMs(plainFile).coerceIn(0L, 600_000L)
+
+            val cek = com.example.security.KlyroMediaCrypto.generateContentKey()
+            val encBytes = com.example.security.KlyroMediaCrypto.encryptBytes(plainBytes, cek)
+            encFile.writeBytes(encBytes)
+
+            val encKeys = com.example.security.KlyroMediaCrypto.wrapContentKeyForDevices(
+                context = context,
+                chatId = chatId,
+                cek = cek,
+                myUid = myUid,
+                peerDevicePublicKeys = memberDeviceKeys
+            )
+            val uploadedUrl = uploadFileToCatbox(encFile, "klyro_video.enc", "application/octet-stream")
+                ?: return@withContext Result.failure(IllegalStateException("Encrypted video upload failed."))
+
+            Result.success(
+                EncryptedFileUpload(
+                    url = uploadedUrl,
+                    encMime = mime,
+                    encFileName = "video.$ext",
+                    encSize = plainBytes.size.toLong(),
+                    durationMs = durationMs,
+                    encKeys = encKeys
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { plainFile.delete() }
+            runCatching { encFile.delete() }
+        }
+    }
+
+    suspend fun uploadEncryptedFile(
+        context: Context,
+        uri: Uri,
+        chatId: String,
+        myUid: String,
+        memberDeviceKeys: Map<String, Map<String, String>>
+    ): Result<EncryptedFileUpload> = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri)?.take(80) ?: "application/octet-stream"
+        var fileName = "attachment"
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && !c.isNull(idx)) {
+                        val raw = c.getString(idx)?.trim()
+                        if (!raw.isNullOrBlank()) fileName = raw.take(120)
+                    }
+                }
+            }
+        }
+        val encFile = File(context.cacheDir, "klyro_file_enc_${UUID.randomUUID()}.enc")
+        try {
+            val plainBytes = readUriBounded(context, uri, 25L * 1024L * 1024L)
+                ?: return@withContext Result.failure(IllegalArgumentException("File must be 25 MB or smaller."))
+            val cek = com.example.security.KlyroMediaCrypto.generateContentKey()
+            val encBytes = com.example.security.KlyroMediaCrypto.encryptBytes(plainBytes, cek)
+            encFile.writeBytes(encBytes)
+
+            val encKeys = com.example.security.KlyroMediaCrypto.wrapContentKeyForDevices(
+                context = context,
+                chatId = chatId,
+                cek = cek,
+                myUid = myUid,
+                peerDevicePublicKeys = memberDeviceKeys
+            )
+            val uploadedUrl = uploadFileToCatbox(encFile, "klyro_file.enc", "application/octet-stream")
+                ?: return@withContext Result.failure(IllegalStateException("Encrypted file upload failed."))
+
+            Result.success(
+                EncryptedFileUpload(
+                    url = uploadedUrl,
+                    encMime = mime,
+                    encFileName = fileName,
+                    encSize = plainBytes.size.toLong(),
+                    durationMs = 0L,
+                    encKeys = encKeys
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { encFile.delete() }
+        }
+    }
+
+    private fun readUriBounded(context: Context, uri: Uri, maxBytes: Long): ByteArray? {
+        val input = context.contentResolver.openInputStream(uri) ?: return null
+        return input.use { src ->
+            val baos = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(32 * 1024)
+            var total = 0L
+            while (true) {
+                val read = src.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) return null
+                baos.write(buf, 0, read)
+            }
+            baos.toByteArray().takeIf { it.isNotEmpty() }
+        }
+    }
 }

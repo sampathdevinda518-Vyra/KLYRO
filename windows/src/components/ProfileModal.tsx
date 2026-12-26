@@ -1,5 +1,11 @@
 import React, { useState } from "react";
-import { Calendar, Mail, MessageCircle, Users, X } from "lucide-react";
+import {
+  MatCalendarToday,
+  MatChatBubble,
+  MatClose,
+  MatEmail,
+  MatGroups
+} from "./MaterialIcons";
 import { Avatar } from "./Avatar";
 import {
   formatMemberSince,
@@ -66,7 +72,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             onClick={onClose}
             aria-label="Close profile"
           >
-            <X size={18} />
+            <MatClose size={18} />
           </button>
         </div>
 
@@ -133,12 +139,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         >
           {profile.isMe && profile.email && (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 7, wordBreak: "break-all" }}>
-              <Mail size={14} color="#FCA5A5" style={{ flexShrink: 0 }} />
+              <MatEmail size={14} color="#FCA5A5" style={{ flexShrink: 0 }} />
               <span style={{ color: "#F4F4F5" }}>{profile.email}</span>
             </div>
           )}
           <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
-            <Calendar size={14} color="#FCA5A5" />
+            <MatCalendarToday size={14} color="#FCA5A5" />
             <span>{formatMemberSince(profile.createdAt)}</span>
           </div>
         </div>
@@ -154,7 +160,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             }}
           >
             <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-              <Users size={17} color="#FCA5A5" />
+              <MatGroups size={17} color="#FCA5A5" />
               <span>Friends &amp; Requests ({mutualFriendsCount})</span>
             </span>
             {pendingFriendRequestsCount > 0 && (
@@ -189,7 +195,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               onMessage();
             }}
           >
-            <MessageCircle size={17} />
+            <MatChatBubble size={17} />
             Message @{profile.username}
           </button>
         )}
@@ -207,7 +213,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           <img
             src={safePhoto}
             alt={profile.displayName}
-            style={{ maxWidth: "88vw", maxHeight: "88vh", borderRadius: 16 }}
+            className="lightbox-img-crisp"
             onClick={(e) => e.stopPropagation()}
           />
           <button
@@ -220,7 +226,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             }}
             aria-label="Close photo"
           >
-            <X size={22} color="#fff" />
+            <MatClose size={22} color="#fff" />
           </button>
         </div>
       )}

@@ -19,7 +19,8 @@ enum class MessageType {
     TEXT,
     VOICE,
     IMAGE,
-    VIDEO;
+    VIDEO,
+    FILE;
 
     companion object {
         fun fromRaw(raw: String?): MessageType =
@@ -65,7 +66,9 @@ data class UserProfile(
     val photoUrl: String? = null,
     val avatarInitials: String = "",
     val createdAt: Timestamp? = null,
-    val lastSeen: Timestamp? = null
+    val lastSeen: Timestamp? = null,
+    val e2eePublicKey: String? = null,
+    val e2eeDevices: Map<String, String> = emptyMap()
 )
 
 @Keep
@@ -78,7 +81,9 @@ data class DirectoryEntry(
     val photoUrl: String? = null,
     val avatarInitials: String = "",
     val createdAt: Timestamp? = null,
-    val lastSeen: Timestamp? = null
+    val lastSeen: Timestamp? = null,
+    val e2eePublicKey: String? = null,
+    val e2eeDevices: Map<String, String> = emptyMap()
 )
 
 @Keep
@@ -218,6 +223,16 @@ data class ChatMessage(
     val audioBase64: String? = null,
     val audioDurationMs: Long? = null,
     val waveform: List<Double>? = null,
+    val fileUrl: String? = null,
+    val fileName: String? = null,
+    val fileMime: String? = null,
+    val fileSize: Long? = null,
+    val isEncrypted: Boolean = false,
+    val encVersion: Int? = null,
+    val encMime: String? = null,
+    val encFileName: String? = null,
+    val encSize: Long? = null,
+    val encKeys: Map<String, Map<String, String>> = emptyMap(),
     val isDeleted: Boolean = false,
     val editedAt: Timestamp? = null,
     val reactions: Map<String, String> = emptyMap(),
@@ -231,6 +246,9 @@ data class ChatMessage(
     val messageType: MessageType get() = MessageType.fromRaw(type)
     val isEdited: Boolean get() = editedAt != null && !isDeleted
     val hasReply: Boolean get() = !replyToId.isNullOrBlank()
+    val effectiveMime: String? get() = encMime ?: fileMime ?: imageMime ?: videoMime
+    val effectiveFileName: String? get() = encFileName ?: fileName
+    val effectiveFileSize: Long? get() = encSize ?: fileSize
 }
 
 data class ReplyTarget(
@@ -364,6 +382,7 @@ object ChatHelpers {
         msg.messageType == MessageType.IMAGE -> msg.text?.takeIf { it.isNotBlank() }?.let { "Photo: $it" } ?: "Photo"
         msg.messageType == MessageType.VIDEO -> msg.text?.takeIf { it.isNotBlank() }?.let { "Video: $it" } ?: "Video"
         msg.messageType == MessageType.VOICE -> "Voice note (${formatDuration(msg.audioDurationMs ?: 0L)})"
+        msg.messageType == MessageType.FILE -> msg.effectiveFileName?.takeIf { it.isNotBlank() }?.let { "File: $it" } ?: "File"
         else -> msg.text.orEmpty().ifBlank { "Message" }
     }.take(160)
 
@@ -388,7 +407,7 @@ object ChatHelpers {
         return String.format(java.util.Locale.US, "%d:%02d", mins, secs)
     }
 
-    const val ONLINE_TTL_MS = 95_000L
+    const val ONLINE_TTL_MS = 180_000L
     const val TYPING_TTL_MS = 7_500L
 
     fun isEffectivelyOnline(presence: UserPresence?, nowMs: Long = System.currentTimeMillis()): Boolean {

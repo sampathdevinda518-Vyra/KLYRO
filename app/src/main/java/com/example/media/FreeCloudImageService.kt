@@ -245,4 +245,290 @@ object FreeCloudImageService {
         val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray())
         return digest.joinToString("") { "%02x".format(it) }.take(32)
     }
+
+    /**
+     * Loads a remote HTTPS image directly into an ImageBitmap with disk+memory caching.
+     */
+    suspend fun loadRemoteBitmap(cacheKey: String, url: String): ImageBitmap? {
+        return when (val st = loadImageState(appContextOrNull ?: return null, cacheKey, url)) {
+            is PhotoLoadState.Loaded -> st.bitmap
+            else -> null
+        }
+    }
+
+    @Volatile
+    private var appContextOrNull: Context? = null
+
+    fun initContext(context: Context) {
+        appContextOrNull = context.applicationContext
+    }
+
+    /**
+     * Uploads a crisp HD profile avatar (800x800 JPEG q86) to Catbox HTTPS hosting,
+     * falling back to a sharp 380px Firestore data URL if offline/blocked.
+     */
+    suspend fun uploadAvatar(context: Context, uri: Uri): Result<String> = withContext(Dispatchers.IO) {
+        initContext(context)
+        val rawBytes = runCatching { MediaCompression.readUriBytes(context, uri) }
+            .getOrElse { return@withContext Result.failure(it) }
+
+        val hdJpeg = runCatching {
+            val decoded = MediaCompression.decodeOrientedBitmap(context, rawBytes, 800)
+            val scaled = MediaCompression.scaleDownIfNeeded(decoded, 800)
+            if (scaled !== decoded) decoded.recycle()
+            val baos = ByteArrayOutputStream()
+            val ok = scaled.compress(Bitmap.CompressFormat.JPEG, 86, baos)
+            scaled.recycle()
+            if (!ok || baos.size() == 0) error("Avatar encode failed")
+            baos.toByteArray()
+        }.getOrNull()
+
+        if (hdJpeg != null && hdJpeg.isNotEmpty()) {
+            val url = runCatching { uploadToCatboxBytes(hdJpeg, "klyro_avatar.jpg", "image/jpeg") }.getOrNull()
+            if (!url.isNullOrBlank()) {
+                precacheBytes(context, url, hdJpeg)
+                return@withContext Result.success(url)
+            }
+        }
+        MediaCompression.compressAvatarToDataUrl(context, uri)
+    }
+
+    data class EncryptedUploadResult(
+        val url: String?,
+        val fallbackBase64: String?,
+        val encMime: String,
+        val encFileName: String,
+        val encSize: Long,
+        val encKeys: Map<String, Map<String, String>>
+    )
+
+    /**
+     * Compresses and encrypts a photo on-device with AES-256-GCM BEFORE uploading to Catbox.
+     * Server only ever receives the random `.enc` ciphertext blob.
+     */
+    suspend fun uploadEncryptedPhoto(
+        context: Context,
+        uri: Uri,
+        chatId: String,
+        myUid: String,
+        memberDeviceKeys: Map<String, Map<String, String>>
+    ): Result<EncryptedUploadResult> = withContext(Dispatchers.IO) {
+        initContext(context)
+        val rawBytes = runCatching { MediaCompression.readUriBytes(context, uri) }
+            .getOrElse { return@withContext Result.failure(it) }
+        val jpegBytes = runCatching { compressBytesForCloud(context, rawBytes) }
+            .getOrElse { return@withContext Result.failure(it) }
+
+        val cek = com.example.security.KlyroMediaCrypto.generateContentKey()
+        val encrypted = com.example.security.KlyroMediaCrypto.encryptBytes(jpegBytes, cek)
+        val encKeys = com.example.security.KlyroMediaCrypto.wrapContentKeyForDevices(
+            context = context,
+            chatId = chatId,
+            cek = cek,
+            myUid = myUid,
+            peerDevicePublicKeys = memberDeviceKeys
+        )
+
+        val uploadedUrl = runCatching {
+            uploadToCatboxBytes(encrypted, "klyro_photo.enc", "application/octet-stream")
+        }.getOrNull()
+
+        if (!uploadedUrl.isNullOrBlank()) {
+            precacheBytes(context, uploadedUrl, jpegBytes)
+            return@withContext Result.success(
+                EncryptedUploadResult(
+                    url = uploadedUrl,
+                    fallbackBase64 = null,
+                    encMime = "image/jpeg",
+                    encFileName = "photo.jpg",
+                    encSize = jpegBytes.size.toLong(),
+                    encKeys = encKeys
+                )
+            )
+        }
+
+        // Firestore ciphertext fallback if Catbox is unreachable: shrink JPEG first, then encrypt.
+        val compactPlain = runCatching {
+            val bmp = MediaCompression.decodeOrientedBitmap(context, jpegBytes, 820)
+            var dim = 820
+            var q = 68
+            var out = ByteArray(0)
+            var cur = bmp
+            for (attempt in 0..5) {
+                val scaled = MediaCompression.scaleDownIfNeeded(cur, dim)
+                if (scaled !== cur) {
+                    cur.recycle()
+                    cur = scaled
+                }
+                val baos = ByteArrayOutputStream()
+                cur.compress(Bitmap.CompressFormat.JPEG, q, baos)
+                out = baos.toByteArray()
+                if (out.size <= 380_000) break
+                q = (q - 10).coerceAtLeast(35)
+                dim = (dim * 0.78f).toInt().coerceAtLeast(360)
+            }
+            cur.recycle()
+            out
+        }.getOrElse { return@withContext Result.failure(it) }
+
+        val compactEnc = com.example.security.KlyroMediaCrypto.encryptBytes(compactPlain, cek)
+        val b64 = android.util.Base64.encodeToString(compactEnc, android.util.Base64.NO_WRAP)
+        if (b64.length > 580_000) {
+            return@withContext Result.failure(IllegalStateException("Encrypted photo is too large for fallback upload."))
+        }
+        Result.success(
+            EncryptedUploadResult(
+                url = null,
+                fallbackBase64 = b64,
+                encMime = "image/jpeg",
+                encFileName = "photo.jpg",
+                encSize = compactPlain.size.toLong(),
+                encKeys = encKeys
+            )
+        )
+    }
+
+    /**
+     * Uploads raw bytes (typically AES-256-GCM encrypted `.enc` blobs) to Catbox.
+     */
+    fun uploadToCatboxBytes(bytes: ByteArray, fileName: String, contentType: String): String? {
+        val boundary = "----KlyroBoundary${UUID.randomUUID().toString().replace("-", "")}"
+        val lineEnd = "\r\n"
+        val conn = (URL(CATBOX_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            doInput = true
+            useCaches = false
+            instanceFollowRedirects = true
+            connectTimeout = 20_000
+            readTimeout = 90_000
+            setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            setRequestProperty("User-Agent", USER_AGENT)
+            setRequestProperty("Accept", "text/plain,*/*")
+        }
+        return try {
+            DataOutputStream(conn.outputStream).use { out ->
+                out.writeBytes("--$boundary$lineEnd")
+                out.writeBytes("Content-Disposition: form-data; name=\"reqtype\"$lineEnd$lineEnd")
+                out.writeBytes("fileupload$lineEnd")
+                out.writeBytes("--$boundary$lineEnd")
+                out.writeBytes("Content-Disposition: form-data; name=\"fileToUpload\"; filename=\"$fileName\"$lineEnd")
+                out.writeBytes("Content-Type: $contentType$lineEnd$lineEnd")
+                out.write(bytes)
+                out.writeBytes(lineEnd)
+                out.writeBytes("--$boundary--$lineEnd")
+                out.flush()
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                Log.w(TAG, "Catbox upload HTTP $code")
+                return null
+            }
+            val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText().trim() }
+            if (body.startsWith("https://") && body.length <= 500 && !body.contains(' ')) body else null
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /**
+     * Downloads an encrypted blob (or decodes base64 ciphertext) and decrypts it locally
+     * using this device's ECDH P-256 private key. Plaintext is only stored in app-private cache.
+     */
+    suspend fun downloadAndDecryptBytes(
+        context: Context,
+        source: String,
+        chatId: String,
+        myUid: String,
+        encKeys: Map<String, Map<String, String>>,
+        maxBytes: Int = 32 * 1024 * 1024
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        initContext(context)
+        val cek = com.example.security.KlyroMediaCrypto.unwrapContentKey(context, chatId, myUid, encKeys)
+            ?: return@withContext null
+
+        val diskDir = File(context.cacheDir, "klyro_dec").apply { mkdirs() }
+        val cacheFile = File(diskDir, sha256("${chatId}_${source.take(120)}_${source.length}") + ".bin")
+        if (cacheFile.exists() && cacheFile.length() > 0L) {
+            runCatching { return@withContext cacheFile.readBytes() }
+        }
+
+        val cipherBytes = runCatching {
+            if (source.startsWith("https://")) {
+                downloadWithRedirects(source, maxBytes)
+            } else {
+                val clean = if (source.contains(",")) source.substringAfter(",") else source
+                android.util.Base64.decode(clean.trim(), android.util.Base64.DEFAULT)
+            }
+        }.getOrNull() ?: return@withContext null
+
+        val plain = runCatching {
+            com.example.security.KlyroMediaCrypto.decryptBytes(cipherBytes, cek)
+        }.getOrNull() ?: return@withContext null
+
+        runCatching { cacheFile.writeBytes(plain) }
+        plain
+    }
+
+    suspend fun loadEncryptedImageState(
+        context: Context,
+        cacheKey: String,
+        source: String,
+        chatId: String,
+        myUid: String,
+        encKeys: Map<String, Map<String, String>>
+    ): PhotoLoadState {
+        memoryCache[cacheKey]?.let { return PhotoLoadState.Loaded(it) }
+        if (source.startsWith("https://")) {
+            memoryCache[source]?.let { return PhotoLoadState.Loaded(it) }
+        }
+        val plain = downloadAndDecryptBytes(context, source, chatId, myUid, encKeys, MAX_DOWNLOAD_BYTES)
+            ?: return PhotoLoadState.Failed("Unable to decrypt photo on this device.")
+        val bmp = withContext(Dispatchers.IO) { MediaCompression.decodeBytesBounded(plain, 1800) }
+            ?: return PhotoLoadState.Failed("Photo format could not be displayed.")
+        val imgBmp = bmp.asImageBitmap()
+        if (memoryCache.size > 40) memoryCache.clear()
+        memoryCache[cacheKey] = imgBmp
+        return PhotoLoadState.Loaded(imgBmp)
+    }
+
+    private fun downloadWithRedirects(initialUrl: String, maxBytes: Int): ByteArray? {
+        var currentUrl = initialUrl
+        repeat(4) {
+            val parsed = URL(currentUrl)
+            if (parsed.protocol != "https") return null
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 15_000
+                readTimeout = 60_000
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Accept", "*/*")
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val next = conn.getHeaderField("Location") ?: return null
+                    currentUrl = if (next.startsWith("http")) next else URL(parsed, next).toString()
+                    return@repeat
+                }
+                if (code !in 200..299) return null
+                return conn.inputStream.use { input ->
+                    val baos = ByteArrayOutputStream()
+                    val buf = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) return null
+                        baos.write(buf, 0, read)
+                    }
+                    baos.toByteArray()
+                }
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
+    }
 }

@@ -9,17 +9,20 @@ import {
   createGroup,
   createOrCompleteProfile,
   createStory,
+  deleteCallLog,
   deleteGroup,
   deleteStory,
   editGroupMessage,
   editMessage,
   friendlyFirestoreMessage,
+  getE2eeDevicesForUids,
   leaveGroup,
   lookupByUsername,
   markGroupMessagesRead,
   markMessagesRead,
   markStoryViewed,
   observeActiveStories,
+  observeCallLogs,
   observeConversations,
   observeFriendships,
   observeGroupMessages,
@@ -28,9 +31,12 @@ import {
   observeMyProfile,
   observePresence,
   purgeMyExpiredStories,
+  registerE2eeDeviceKey,
   removeFriendship,
   removeGroupMember,
+  sendFileMessage,
   sendFriendRequest,
+  sendGroupFileMessage,
   sendGroupImageMessage,
   sendGroupTextMessage,
   sendGroupVideoMessage,
@@ -53,6 +59,7 @@ import {
   updateProfilePhoto
 } from "./services/chatService";
 import { desktopBridge } from "./services/desktopBridge";
+import { ensureDeviceIdentity } from "./services/mediaCrypto";
 import { playMessageChime } from "./services/soundService";
 import {
   DesktopVoiceCallController,
@@ -70,9 +77,11 @@ import { CreateStoryModal, StoryViewerModal } from "./components/StoriesUI";
 import { PinLockScreen } from "./components/PinLockScreen";
 import { VoiceCallOverlay } from "./components/VoiceCallOverlay";
 import {
+  conversationIdFor,
   friendshipPeer,
   peerOf,
   timestampToMs,
+  type CallLogEntry,
   type ChatMessage,
   type Conversation,
   type DirectoryEntry,
@@ -115,6 +124,7 @@ export const App: React.FC = () => {
   const [locked, setLocked] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
+  const [callLogs, setCallLogs] = useState<CallLogEntry[]>([]);
   const [showCreateStory, setShowCreateStory] = useState(false);
   const [activeStoryAuthorId, setActiveStoryAuthorId] = useState<string | null>(null);
   const [viewedProfile, setViewedProfile] = useState<ViewedUserProfile | null>(null);
@@ -189,6 +199,7 @@ export const App: React.FC = () => {
         setActiveThreadId(null);
         setMessages([]);
         setStoryGroups([]);
+        setCallLogs([]);
         setActiveStoryAuthorId(null);
         setViewedProfile(null);
         seededConvsRef.current = false;
@@ -242,6 +253,25 @@ export const App: React.FC = () => {
       (msg) => setProfileError(msg)
     );
   }, [authUser?.uid]);
+
+  // Register E2EE ECDH P-256 device key for cross-platform encrypted media
+  useEffect(() => {
+    if (!authUser || !profile?.username) return;
+    ensureDeviceIdentity()
+      .then((identity) =>
+        registerE2eeDeviceKey(profile.username, identity.deviceId, identity.publicKeySpkiB64)
+      )
+      .catch(() => {});
+  }, [authUser?.uid, profile?.username]);
+
+  // Call logs listener (synced with Android)
+  useEffect(() => {
+    if (!authUser || !profile) {
+      setCallLogs([]);
+      return;
+    }
+    return observeCallLogs(authUser.uid, (list) => setCallLogs(list));
+  }, [authUser?.uid, profile?.userId]);
 
   // FIXED PC Online Presence: keep broadcasting online every 25s while KLYRO is open
   // (even when minimized to tray or unfocused), and immediately refresh on focus/visibility/network.
@@ -614,6 +644,7 @@ export const App: React.FC = () => {
             conversations={conversations}
             groups={groups}
             storyGroups={storyGroups}
+            callLogs={callLogs}
             activeThreadKind={activeThreadKind}
             activeThreadId={activeThreadId}
             messages={messages}
@@ -646,6 +677,7 @@ export const App: React.FC = () => {
             onViewProfile={(target) => setViewedProfile(target)}
             onAddStory={() => setShowCreateStory(true)}
             onOpenStoryGroup={(group) => setActiveStoryAuthorId(group.authorId)}
+            onFetchE2eeDevices={(uids) => getE2eeDevicesForUids(uids)}
             onSendText={async (text, replyTo) => {
               if (activeConv) await sendTextMessage(activeConv, profile, text, replyTo);
               else if (activeGroup) await sendGroupTextMessage(activeGroup, profile, text, replyTo);
@@ -658,9 +690,13 @@ export const App: React.FC = () => {
               if (activeConv) await sendVideoMessage(activeConv, profile, payload, replyTo);
               else if (activeGroup) await sendGroupVideoMessage(activeGroup, profile, payload, replyTo);
             }}
-            onSendVoice={async (b64, dur, wf, replyTo) => {
-              if (activeConv) await sendVoiceMessage(activeConv, profile, b64, dur, wf, replyTo);
-              else if (activeGroup) await sendGroupVoiceMessage(activeGroup, profile, b64, dur, wf, replyTo);
+            onSendFile={async (payload, replyTo) => {
+              if (activeConv) await sendFileMessage(activeConv, profile, payload, replyTo);
+              else if (activeGroup) await sendGroupFileMessage(activeGroup, profile, payload, replyTo);
+            }}
+            onSendVoice={async (b64, dur, wf, replyTo, encryption) => {
+              if (activeConv) await sendVoiceMessage(activeConv, profile, b64, dur, wf, replyTo, encryption);
+              else if (activeGroup) await sendGroupVoiceMessage(activeGroup, profile, b64, dur, wf, replyTo, encryption);
             }}
             onToggleReaction={async (msg, emoji) => {
               try {
@@ -682,12 +718,52 @@ export const App: React.FC = () => {
                 showToast(friendlyFirestoreMessage(err, "messages"));
               }
             }}
+            onDeleteCallLog={(logId) => {
+              deleteCallLog(logId).catch(() => {});
+            }}
             onSetTyping={(isTyping) => {
               if (activeConv) setConversationTyping(activeConv.id, isTyping);
               else if (activeGroup) setGroupTyping(activeGroup.id, isTyping);
             }}
             onStartVoiceCall={(conv) => {
               callControllerRef.current?.startOutgoingCall(profile, conv);
+            }}
+            onStartVoiceCallByUid={async (peer) => {
+              try {
+                const targetId = conversationIdFor(profile.userId, peer.uid);
+                let conv = conversations.find((c) => c.id === targetId);
+                if (!conv) {
+                  await startOrOpenConversation(profile, {
+                    docId: peer.username,
+                    userId: peer.uid,
+                    username: peer.username,
+                    displayName: peer.displayName,
+                    avatarInitials: peer.initials,
+                    photoUrl: peer.photoUrl
+                  });
+                  const meIsA = profile.userId < peer.uid;
+                  conv = {
+                    id: targetId,
+                    participantUids: [meIsA ? profile.userId : peer.uid, meIsA ? peer.uid : profile.userId],
+                    userA: meIsA ? profile.userId : peer.uid,
+                    userB: meIsA ? peer.uid : profile.userId,
+                    displayNameA: meIsA ? profile.displayName : peer.displayName,
+                    displayNameB: meIsA ? peer.displayName : profile.displayName,
+                    usernameA: meIsA ? profile.username : peer.username,
+                    usernameB: meIsA ? peer.username : profile.username,
+                    initialsA: meIsA ? profile.avatarInitials : peer.initials,
+                    initialsB: meIsA ? peer.initials : profile.avatarInitials,
+                    photoUrlA: meIsA ? profile.photoUrl : peer.photoUrl,
+                    photoUrlB: meIsA ? peer.photoUrl : profile.photoUrl,
+                    lastMessagePreview: "",
+                    lastMessageType: "NONE",
+                    lastMessageSenderId: profile.userId
+                  };
+                }
+                callControllerRef.current?.startOutgoingCall(profile, conv);
+              } catch (err) {
+                showToast(friendlyFirestoreMessage(err, "calls"));
+              }
             }}
             callActive={callState.phase !== "idle"}
             onNotify={showToast}

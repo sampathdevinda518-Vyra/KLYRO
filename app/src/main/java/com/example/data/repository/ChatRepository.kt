@@ -87,32 +87,31 @@ class ChatRepository(private val db: FirebaseFirestore) {
         val dirRef = db.collection("directory").document(username)
 
         return try {
-            val existingDir = dirRef.get().await()
-            if (existingDir.exists() && existingDir.getString("userId") != uid) {
-                return Result.failure(IllegalStateException("@$username is already taken. Choose another."))
-            }
-
-            val userPayload = buildMap<String, Any> {
-                put("userId", uid)
-                put("username", username)
-                put("displayName", displayName)
-                email?.takeIf { it.isNotBlank() && it.length <= 120 }?.let { put("email", it) }
-                put("avatarInitials", initials)
-                put("createdAt", FieldValue.serverTimestamp())
-                put("lastSeen", FieldValue.serverTimestamp())
-            }
-            val dirPayload = mapOf(
-                "userId" to uid,
-                "username" to username,
-                "displayName" to displayName,
-                "avatarInitials" to initials,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "lastSeen" to FieldValue.serverTimestamp()
-            )
-            db.runBatch { batch ->
-                batch.set(userRef, userPayload)
+            db.runTransaction { tx ->
+                val existingDir = tx.get(dirRef)
+                if (existingDir.exists() && existingDir.getString("userId") != uid) {
+                    throw IllegalStateException("@$username is already taken. Choose another.")
+                }
+                val userPayload = buildMap<String, Any> {
+                    put("userId", uid)
+                    put("username", username)
+                    put("displayName", displayName)
+                    email?.takeIf { it.isNotBlank() && it.length <= 120 }?.let { put("email", it) }
+                    put("avatarInitials", initials)
+                    put("createdAt", FieldValue.serverTimestamp())
+                    put("lastSeen", FieldValue.serverTimestamp())
+                }
+                val dirPayload = mapOf(
+                    "userId" to uid,
+                    "username" to username,
+                    "displayName" to displayName,
+                    "avatarInitials" to initials,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "lastSeen" to FieldValue.serverTimestamp()
+                )
+                tx.set(userRef, userPayload)
                 if (!existingDir.exists()) {
-                    batch.set(dirRef, dirPayload)
+                    tx.set(dirRef, dirPayload)
                 }
             }.await()
 
@@ -129,7 +128,9 @@ class ChatRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+            if (e !is IllegalStateException) {
+                handleFirestoreError(e, OperationType.WRITE, "users/$uid")
+            }
             Result.failure(e)
         }
     }
@@ -159,14 +160,16 @@ class ChatRepository(private val db: FirebaseFirestore) {
         val renamed = newUsername != currentProfile.username
 
         return try {
-            if (renamed) {
-                val target = newDirRef.get().await()
-                if (target.exists() && target.getString("userId") != uid) {
-                    return Result.failure(IllegalStateException("@$newUsername is already taken."))
+            db.runTransaction { tx ->
+                val userSnap = tx.get(userRef)
+                if (renamed) {
+                    val target = tx.get(newDirRef)
+                    if (target.exists() && target.getString("userId") != uid) {
+                        throw IllegalStateException("@$newUsername is already taken.")
+                    }
                 }
-            }
-            db.runBatch { batch ->
-                batch.update(
+                val photo = userSnap.getString("photoUrl")
+                tx.update(
                     userRef,
                     mapOf(
                         "username" to newUsername,
@@ -176,20 +179,19 @@ class ChatRepository(private val db: FirebaseFirestore) {
                     )
                 )
                 if (renamed) {
-                    batch.delete(oldDirRef)
-                    batch.set(
-                        newDirRef,
-                        mapOf(
-                            "userId" to uid,
-                            "username" to newUsername,
-                            "displayName" to newDisplayName,
-                            "avatarInitials" to newInitials,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "lastSeen" to FieldValue.serverTimestamp()
-                        )
-                    )
+                    tx.delete(oldDirRef)
+                    val newDirPayload = buildMap<String, Any> {
+                        put("userId", uid)
+                        put("username", newUsername)
+                        put("displayName", newDisplayName)
+                        put("avatarInitials", newInitials)
+                        if (!photo.isNullOrBlank()) put("photoUrl", photo)
+                        put("createdAt", FieldValue.serverTimestamp())
+                        put("lastSeen", FieldValue.serverTimestamp())
+                    }
+                    tx.set(newDirRef, newDirPayload)
                 } else {
-                    batch.update(
+                    tx.update(
                         oldDirRef,
                         mapOf(
                             "displayName" to newDisplayName,
@@ -203,7 +205,9 @@ class ChatRepository(private val db: FirebaseFirestore) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            if (e !is IllegalStateException) {
+                handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+            }
             Result.failure(e)
         }
     }
@@ -228,6 +232,12 @@ class ChatRepository(private val db: FirebaseFirestore) {
                 .whereArrayContains("participantUids", uid)
                 .get()
                 .await()
+            val friendSnap = runCatching {
+                db.collection("friendships").whereArrayContains("uids", uid).get().await()
+            }.getOrNull()
+            val groupSnap = runCatching {
+                db.collection("groups").whereArrayContains("memberUids", uid).get().await()
+            }.getOrNull()
 
             db.runBatch { batch ->
                 batch.update(
@@ -245,7 +255,21 @@ class ChatRepository(private val db: FirebaseFirestore) {
                         mapOf(field to value, "updatedAt" to FieldValue.serverTimestamp())
                     )
                 }
+                friendSnap?.documents?.forEach { doc ->
+                    val field = if (doc.getString("userA") == uid) "photoUrlA" else "photoUrlB"
+                    batch.update(
+                        doc.reference,
+                        mapOf(field to value, "updatedAt" to FieldValue.serverTimestamp())
+                    )
+                }
             }.await()
+            // Best-effort sync of member photo inside groups where user is admin or member
+            groupSnap?.documents?.forEach { doc ->
+                runCatching {
+                    val field = "members.$uid.photoUrl"
+                    doc.reference.update(field, value).await()
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -253,6 +277,60 @@ class ChatRepository(private val db: FirebaseFirestore) {
             handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
             Result.failure(e)
         }
+    }
+
+    suspend fun registerE2eeDeviceKey(context: Context, profile: UserProfile) {
+        val uid = auth.currentUser?.uid ?: return
+        if (profile.username.isBlank()) return
+        runCatching {
+            val identity = com.example.security.KlyroMediaCrypto.ensureDeviceIdentity(context)
+            val updatedDevices = profile.e2eeDevices.toMutableMap().apply {
+                put(identity.deviceId, identity.publicKeySpkiB64)
+            }
+            // Keep at most 12 devices per user to respect Firestore rules
+            val trimmedDevices = updatedDevices.entries.toList().takeLast(12).associate { it.key to it.value }
+            db.collection("users").document(uid)
+                .update(
+                    mapOf(
+                        "e2eePublicKey" to identity.publicKeySpkiB64,
+                        "e2eeDevices" to trimmedDevices
+                    )
+                )
+                .await()
+            db.collection("directory").document(profile.username)
+                .update(
+                    mapOf(
+                        "e2eePublicKey" to identity.publicKeySpkiB64,
+                        "e2eeDevices" to trimmedDevices
+                    )
+                )
+                .await()
+        }
+    }
+
+    suspend fun getE2eeDevicesForUids(uids: List<String>): Map<String, Map<String, String>> {
+        val result = linkedMapOf<String, Map<String, String>>()
+        uids.filter { it.isNotBlank() }.distinct().take(50).forEach { uid ->
+            runCatching {
+                val snap = db.collection("users").document(uid).get().await()
+                if (!snap.exists()) return@runCatching
+                val rawMap = snap.get("e2eeDevices") as? Map<*, *>
+                val deviceMap = linkedMapOf<String, String>()
+                rawMap?.forEach { (k, v) ->
+                    if (k is String && v is String && k.isNotBlank() && v.isNotBlank()) {
+                        deviceMap[k] = v
+                    }
+                }
+                if (deviceMap.isEmpty()) {
+                    val single = snap.getString("e2eePublicKey")
+                    if (!single.isNullOrBlank()) deviceMap["default"] = single
+                }
+                if (deviceMap.isNotEmpty()) {
+                    result[uid] = deviceMap
+                }
+            }
+        }
+        return result
     }
 
     suspend fun touchLastSeen(): Result<Unit> = try {
@@ -490,10 +568,11 @@ class ChatRepository(private val db: FirebaseFirestore) {
         imageBase64: String? = null,
         mime: String,
         caption: String?,
-        replyTo: ReplyTarget? = null
+        replyTo: ReplyTarget? = null,
+        encryptionExtras: Map<String, Any> = emptyMap()
     ): Result<Unit> {
         val cleanUrl = imageUrl?.trim()?.takeIf { it.startsWith("https://") && it.length <= 500 }
-        val cleanBase64 = imageBase64?.takeIf { it.isNotEmpty() && it.length <= 450_000 }
+        val cleanBase64 = imageBase64?.takeIf { it.isNotEmpty() && it.length <= 590_000 }
         if (cleanUrl == null && cleanBase64 == null) {
             return Result.failure(IllegalArgumentException("Image upload failed or exceeds free-tier size limit."))
         }
@@ -503,6 +582,7 @@ class ChatRepository(private val db: FirebaseFirestore) {
             cleanBase64?.let { put("imageBase64", it) }
             put("imageMime", mime.take(40))
             cleanCaption?.let { put("text", it) }
+            putAll(encryptionExtras)
         }
         return sendMessageInternal(
             conversation = conversation,
@@ -520,17 +600,19 @@ class ChatRepository(private val db: FirebaseFirestore) {
         audioBase64: String,
         durationMs: Long,
         waveform: List<Double>,
-        replyTo: ReplyTarget? = null
+        replyTo: ReplyTarget? = null,
+        encryptionExtras: Map<String, Any> = emptyMap()
     ): Result<Unit> {
-        if (audioBase64.isEmpty() || audioBase64.length > 450_000) {
+        if (audioBase64.isEmpty() || audioBase64.length > 590_000) {
             return Result.failure(IllegalArgumentException("Voice note exceeds free-tier size limit."))
         }
         val safeDuration = durationMs.coerceIn(0L, 180_000L)
-        val extra = mapOf(
-            "audioBase64" to audioBase64,
-            "audioDurationMs" to safeDuration,
-            "waveform" to waveform.take(64).map { it.coerceIn(0.05, 1.0) }
-        )
+        val extra = buildMap<String, Any> {
+            put("audioBase64", audioBase64)
+            put("audioDurationMs", safeDuration)
+            put("waveform", waveform.take(64).map { it.coerceIn(0.05, 1.0) })
+            putAll(encryptionExtras)
+        }
         return sendMessageInternal(
             conversation = conversation,
             me = me,
@@ -548,7 +630,8 @@ class ChatRepository(private val db: FirebaseFirestore) {
         videoMime: String,
         durationMs: Long,
         caption: String?,
-        replyTo: ReplyTarget? = null
+        replyTo: ReplyTarget? = null,
+        encryptionExtras: Map<String, Any> = emptyMap()
     ): Result<Unit> {
         val cleanUrl = videoUrl.trim().takeIf { it.startsWith("https://") && it.length <= 500 }
             ?: return Result.failure(IllegalArgumentException("Video upload URL is invalid."))
@@ -559,6 +642,7 @@ class ChatRepository(private val db: FirebaseFirestore) {
             put("videoMime", videoMime.take(40))
             put("videoDurationMs", safeDuration)
             cleanCaption?.let { put("text", it) }
+            putAll(encryptionExtras)
         }
         val durLabel = if (safeDuration > 0L) " (${ChatHelpers.formatDuration(safeDuration)})" else ""
         return sendMessageInternal(
@@ -566,6 +650,35 @@ class ChatRepository(private val db: FirebaseFirestore) {
             me = me,
             type = MessageType.VIDEO,
             preview = cleanCaption?.let { "Video: $it".take(160) } ?: "Video$durLabel",
+            extraFields = extra,
+            replyTo = replyTo
+        )
+    }
+
+    suspend fun sendFileMessage(
+        conversation: Conversation,
+        me: UserProfile,
+        fileUrl: String,
+        fileName: String,
+        fileMime: String,
+        fileSize: Long,
+        encryptionExtras: Map<String, Any> = emptyMap(),
+        replyTo: ReplyTarget? = null
+    ): Result<Unit> {
+        val cleanUrl = fileUrl.trim().takeIf { it.startsWith("https://") && it.length <= 500 }
+            ?: return Result.failure(IllegalArgumentException("File upload URL is invalid."))
+        val extra = buildMap<String, Any> {
+            put("fileUrl", cleanUrl)
+            put("fileName", fileName.take(120))
+            put("fileMime", fileMime.take(80))
+            put("fileSize", fileSize.coerceAtLeast(0L))
+            putAll(encryptionExtras)
+        }
+        return sendMessageInternal(
+            conversation = conversation,
+            me = me,
+            type = MessageType.FILE,
+            preview = "File: ${fileName.take(100)}",
             extraFields = extra,
             replyTo = replyTo
         )
@@ -849,8 +962,11 @@ class ChatRepository(private val db: FirebaseFirestore) {
                         "imageUrl" to FieldValue.delete(),
                         "imageBase64" to FieldValue.delete(),
                         "videoUrl" to FieldValue.delete(),
+                        "fileUrl" to FieldValue.delete(),
                         "audioBase64" to FieldValue.delete(),
-                        "waveform" to FieldValue.delete()
+                        "waveform" to FieldValue.delete(),
+                        "isEncrypted" to FieldValue.delete(),
+                        "encKeys" to FieldValue.delete()
                     )
                 )
                 .await()

@@ -1,41 +1,54 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen,
-  Check,
-  CheckCheck,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Image as ImageIcon,
-  Info,
-  LogOut,
-  MessageCircle,
-  Mic,
-  Paperclip,
-  Pencil,
-  Phone,
-  Plus,
-  Reply,
-  Search,
-  Send,
-  Settings,
-  Smile,
-  Sparkles,
-  Square,
-  Trash2,
-  Upload,
-  Users,
-  Video,
-  X
-} from "lucide-react";
+  MatAdd,
+  MatAttachFile,
+  MatAutoAwesome,
+  MatCall,
+  MatCallMade,
+  MatCallMissed,
+  MatCallReceived,
+  MatChatBubble,
+  MatCheck,
+  MatChevronDown,
+  MatChevronUp,
+  MatClose,
+  MatContentCopy,
+  MatDeleteOutline,
+  MatDoneAll,
+  MatEdit,
+  MatGroups,
+  MatImage,
+  MatInfo,
+  MatInsertDriveFile,
+  MatLock,
+  MatLogout,
+  MatMarkChatUnread,
+  MatMic,
+  MatMood,
+  MatReply,
+  MatSearch,
+  MatSend,
+  MatSettings,
+  MatStop,
+  MatUpload,
+  MatVideocam
+} from "./MaterialIcons";
 import { Avatar } from "./Avatar";
 import { AnimatedEmojiRow } from "./AnimatedEmoji";
+import { EncryptedFileCard, EncryptedPhoto, EncryptedVideo } from "./EncryptedMedia";
 import { StoriesStrip } from "./StoriesUI";
 import { VoicePlayer } from "./VoicePlayer";
-import { uploadChatPhoto, uploadChatVideo } from "../services/mediaService";
+import {
+  encryptVoiceBase64,
+  uploadEncryptedFile,
+  uploadEncryptedPhoto,
+  uploadEncryptedVideo,
+  type EncryptedUploadMeta
+} from "../services/mediaService";
 import { DesktopVoiceRecorder, type RecordedVoiceNote } from "../services/voiceService";
 import {
   extractEmojiOnlyList,
+  formatCallDateHeader,
   formatDuration,
   formatPresenceLabel,
   formatTime,
@@ -48,6 +61,7 @@ import {
   QUICK_REACTIONS,
   timestampToMs,
   unreadCountFor,
+  type CallLogEntry,
   type ChatMessage,
   type Conversation,
   type DirectoryEntry,
@@ -72,6 +86,7 @@ interface ChatWorkspaceProps {
   conversations: Conversation[];
   groups: GroupChat[];
   storyGroups: StoryGroup[];
+  callLogs: CallLogEntry[];
   activeThreadKind: "DM" | "GROUP" | null;
   activeThreadId: string | null;
   messages: ChatMessage[];
@@ -92,26 +107,40 @@ interface ChatWorkspaceProps {
   onViewProfile: (target: ViewedUserProfile) => void;
   onAddStory: () => void;
   onOpenStoryGroup: (group: StoryGroup) => void;
+  onFetchE2eeDevices: (uids: string[]) => Promise<Record<string, Record<string, string>>>;
   onSendText: (text: string, replyTo?: ReplyTarget | null) => Promise<void>;
   onSendImage: (
-    payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string },
+    payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string } & Partial<EncryptedUploadMeta>,
     replyTo?: ReplyTarget | null
   ) => Promise<void>;
   onSendVideo: (
-    payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string },
+    payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string } & Partial<EncryptedUploadMeta>,
+    replyTo?: ReplyTarget | null
+  ) => Promise<void>;
+  onSendFile: (
+    payload: { fileUrl: string; fileName: string; fileMime: string; fileSize: number; caption?: string } & Partial<EncryptedUploadMeta>,
     replyTo?: ReplyTarget | null
   ) => Promise<void>;
   onSendVoice: (
     audioBase64: string,
     durationMs: number,
     waveform: number[],
-    replyTo?: ReplyTarget | null
+    replyTo?: ReplyTarget | null,
+    encryption?: Partial<EncryptedUploadMeta>
   ) => Promise<void>;
   onToggleReaction: (msg: ChatMessage, emoji: string) => Promise<void>;
   onEditMessage: (msgId: string, newText: string) => Promise<void>;
   onDeleteMessage: (messageId: string) => Promise<void>;
+  onDeleteCallLog: (logId: string) => void;
   onSetTyping: (isTyping: boolean) => void;
   onStartVoiceCall: (conv: Conversation) => void;
+  onStartVoiceCallByUid: (peer: {
+    uid: string;
+    displayName: string;
+    username: string;
+    initials: string;
+    photoUrl?: string;
+  }) => void;
   callActive: boolean;
   onNotify: (msg: string) => void;
   onSignOut: () => void;
@@ -139,6 +168,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   conversations,
   groups,
   storyGroups,
+  callLogs,
   activeThreadKind,
   activeThreadId,
   messages,
@@ -159,29 +189,34 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onViewProfile,
   onAddStory,
   onOpenStoryGroup,
+  onFetchE2eeDevices,
   onSendText,
   onSendImage,
   onSendVideo,
+  onSendFile,
   onSendVoice,
   onToggleReaction,
   onEditMessage,
   onDeleteMessage,
+  onDeleteCallLog,
   onSetTyping,
   onStartVoiceCall,
+  onStartVoiceCallByUid,
   callActive,
   onNotify,
   onSignOut
 }) => {
   const [searchText, setSearchText] = useState("");
   const [showSearchBar, setShowSearchBar] = useState(false);
-  const [sidebarTab, setSidebarTab] = useState<"CHATS" | "STORY">("CHATS");
-  const [chatFilter, setChatFilter] = useState<"ALL" | "ONLINE" | "GROUPS">("ALL");
+  const [sidebarTab, setSidebarTab] = useState<"CHATS" | "STORY" | "CALLS" | "SETTINGS">("CHATS");
+  const [chatFilter, setChatFilter] = useState<"ALL" | "UNREAD" | "GROUPS">("ALL");
   const [draft, setDraft] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
   const [showAttachMenu, setShowAttachMenu] = useState(false);
   const [sendingMedia, setSendingMedia] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   // Reply, Edit, React, Delete, In-Chat Search
   const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
@@ -208,6 +243,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const recorderRef = useRef(new DesktopVoiceRecorder());
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const msgDomRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -380,11 +416,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     setReplyTarget(null);
   };
 
+  const getParticipantUids = (): string[] => {
+    if (activeConv) return activeConv.participantUids;
+    if (activeGroup) return activeGroup.memberUids;
+    return [profile.userId];
+  };
+
   const handlePhotoFile = async (file: File) => {
-    if (!hasActiveThread) return;
+    if (!hasActiveThread || !activeThreadId) return;
     setSendingMedia(true);
+    onNotify("Encrypting & uploading photo…");
     try {
-      const uploaded = await uploadChatPhoto(file);
+      const devices = await onFetchE2eeDevices(getParticipantUids());
+      const uploaded = await uploadEncryptedPhoto(file, activeThreadId, profile.userId, devices);
       const caption = draft.trim() || undefined;
       const rep = replyTarget;
       await onSendImage({ ...uploaded, caption }, rep);
@@ -392,18 +436,19 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setReplyTarget(null);
       clearTypingNow();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not upload photo.");
+      onNotify(err instanceof Error ? err.message : "Could not encrypt/upload photo.");
     } finally {
       setSendingMedia(false);
     }
   };
 
   const handleVideoFile = async (file: File) => {
-    if (!hasActiveThread) return;
+    if (!hasActiveThread || !activeThreadId) return;
     setSendingMedia(true);
-    onNotify("Uploading video (free HTTPS cloud)…");
+    onNotify("Encrypting & uploading video…");
     try {
-      const uploaded = await uploadChatVideo(file);
+      const devices = await onFetchE2eeDevices(getParticipantUids());
+      const uploaded = await uploadEncryptedVideo(file, activeThreadId, profile.userId, devices);
       const caption = draft.trim() || undefined;
       const rep = replyTarget;
       await onSendVideo({ ...uploaded, caption }, rep);
@@ -411,7 +456,27 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       setReplyTarget(null);
       clearTypingNow();
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not upload video.");
+      onNotify(err instanceof Error ? err.message : "Could not encrypt/upload video.");
+    } finally {
+      setSendingMedia(false);
+    }
+  };
+
+  const handleDocFile = async (file: File) => {
+    if (!hasActiveThread || !activeThreadId) return;
+    setSendingMedia(true);
+    onNotify("Encrypting & uploading file…");
+    try {
+      const devices = await onFetchE2eeDevices(getParticipantUids());
+      const uploaded = await uploadEncryptedFile(file, activeThreadId, profile.userId, devices);
+      const caption = draft.trim() || undefined;
+      const rep = replyTarget;
+      await onSendFile({ ...uploaded, caption }, rep);
+      if (caption) setDraft("");
+      setReplyTarget(null);
+      clearTypingNow();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : "Could not encrypt/upload file.");
     } finally {
       setSendingMedia(false);
     }
@@ -485,15 +550,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   };
 
   const sendVoice = async () => {
-    if (!voicePreview || !hasActiveThread) return;
+    if (!voicePreview || !hasActiveThread || !activeThreadId) return;
     setSendingMedia(true);
     try {
+      const devices = await onFetchE2eeDevices(getParticipantUids());
+      const encrypted = await encryptVoiceBase64(
+        voicePreview.base64,
+        voicePreview.mime,
+        activeThreadId,
+        profile.userId,
+        devices
+      );
       const rep = replyTarget;
-      await onSendVoice(voicePreview.base64, voicePreview.durationMs, voicePreview.waveform, rep);
+      await onSendVoice(
+        encrypted.audioBase64,
+        voicePreview.durationMs,
+        voicePreview.waveform,
+        rep,
+        encrypted
+      );
       setVoicePreview(null);
       setReplyTarget(null);
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : "Could not send voice note.");
+      onNotify(err instanceof Error ? err.message : "Could not encrypt/send voice note.");
     } finally {
       setSendingMedia(false);
     }
@@ -526,24 +605,62 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     };
   };
 
-  // Build sorted sidebar thread items
+  // Build sorted sidebar thread items (All / Unread / Groups)
   const visibleItems: ThreadListItem[] = useMemo(() => {
     const items: ThreadListItem[] = [];
-    if (chatFilter === "ALL" || chatFilter === "ONLINE") {
+    if (chatFilter === "ALL" || chatFilter === "UNREAD") {
       conversations.forEach((conv) => {
-        const peer = peerOf(conv, profile.userId);
-        if (chatFilter === "ONLINE" && !isEffectivelyOnline(presenceMap[peer.uid], nowMs)) return;
+        if (chatFilter === "UNREAD" && unreadCountFor(conv, profile.userId) <= 0) return;
         items.push({ kind: "DM", id: conv.id, sortMs: timestampToMs(conv.lastMessageAt), conv });
       });
     }
-    if (chatFilter === "ALL" || chatFilter === "GROUPS") {
+    if (chatFilter === "ALL" || chatFilter === "UNREAD" || chatFilter === "GROUPS") {
       groups.forEach((group) => {
+        if (chatFilter === "UNREAD" && groupUnreadCountFor(group, profile.userId) <= 0) return;
         items.push({ kind: "GROUP", id: group.id, sortMs: timestampToMs(group.lastMessageAt), group });
       });
     }
     items.sort((a, b) => b.sortMs - a.sortMs);
     return items;
-  }, [chatFilter, conversations, groups, presenceMap, nowMs, profile.userId]);
+  }, [chatFilter, conversations, groups, profile.userId]);
+
+  const TAB_ORDER: Array<"CHATS" | "STORY" | "CALLS" | "SETTINGS"> = [
+    "CHATS",
+    "STORY",
+    "CALLS",
+    "SETTINGS"
+  ];
+  const activeTabIndex = TAB_ORDER.indexOf(sidebarTab);
+
+  // Group call logs by date header (Today, Yesterday, MMM d, yyyy)
+  const groupedCallLogs = useMemo(() => {
+    const buckets: Array<{ label: string; items: CallLogEntry[] }> = [];
+    for (const log of callLogs) {
+      const label = formatCallDateHeader(log.createdAt, nowMs);
+      const last = buckets[buckets.length - 1];
+      if (last && last.label === label) last.items.push(log);
+      else buckets.push({ label, items: [log] });
+    }
+    return buckets;
+  }, [callLogs, nowMs]);
+
+  const handleTabPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    swipeStartRef.current = { x: e.clientX, y: e.clientY };
+  };
+  const handleTabPointerUp = (e: React.PointerEvent) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (dx < 0 && activeTabIndex < TAB_ORDER.length - 1) {
+      setSidebarTab(TAB_ORDER[activeTabIndex + 1]);
+    } else if (dx > 0 && activeTabIndex > 0) {
+      setSidebarTab(TAB_ORDER[activeTabIndex - 1]);
+    }
+  };
 
   return (
     <div className="wyze-app-shell">
@@ -585,7 +702,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             title="Chats"
             aria-label="Chats"
           >
-            <MessageCircle size={22} />
+            <MatChatBubble size={22} />
             {totalUnread > 0 && (
               <span
                 style={{
@@ -613,19 +730,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             type="button"
             className={`nav-rail-btn ${sidebarTab === "STORY" ? "active" : ""}`}
             onClick={() => setSidebarTab("STORY")}
-            title="Story"
-            aria-label="Story"
+            title="Stories"
+            aria-label="Stories"
           >
-            <BookOpen size={22} />
+            <MatAutoAwesome size={22} />
           </button>
           <button
             type="button"
-            className="nav-rail-btn"
-            onClick={onOpenSettings}
+            className={`nav-rail-btn ${sidebarTab === "CALLS" ? "active" : ""}`}
+            onClick={() => setSidebarTab("CALLS")}
+            title="Calls"
+            aria-label="Calls"
+          >
+            <MatCall size={22} />
+          </button>
+          <button
+            type="button"
+            className={`nav-rail-btn ${sidebarTab === "SETTINGS" ? "active" : ""}`}
+            onClick={() => setSidebarTab("SETTINGS")}
             title="Settings"
             aria-label="Settings"
           >
-            <Settings size={22} />
+            <MatSettings size={22} />
           </button>
         </div>
 
@@ -636,7 +762,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           title="Log Out"
           aria-label="Log Out"
         >
-          <LogOut size={20} />
+          <MatLogout size={20} />
         </button>
       </nav>
 
@@ -696,7 +822,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             aria-label="New Group"
             style={{ width: 34, height: 34 }}
           >
-            <Users size={17} />
+            <MatGroups size={18} />
           </button>
           <button
             type="button"
@@ -710,7 +836,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             aria-label={showSearchBar ? "Close search" : "Search @username"}
             style={{ width: 34, height: 34 }}
           >
-            {showSearchBar ? <X size={18} color="#EF4444" /> : <Search size={18} />}
+            {showSearchBar ? <MatClose size={18} color="#EF4444" /> : <MatSearch size={18} />}
           </button>
         </div>
 
@@ -722,7 +848,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               onLookup(searchText);
             }}
           >
-            <Search size={16} color="#A1A1AA" />
+            <MatSearch size={16} color="#A1A1AA" />
             <input
               ref={searchInputRef}
               value={searchText}
@@ -744,7 +870,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 }}
                 aria-label="Clear search"
               >
-                <X size={15} />
+                <MatClose size={15} />
               </button>
             )}
           </form>
@@ -828,157 +954,244 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
         )}
 
-        {sidebarTab === "STORY" ? (
-          <div className="conv-list" style={{ marginTop: 12 }}>
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 4px 6px" }}>
-              <div>
-                <div style={{ fontSize: 16, fontWeight: 700, color: "#F4F4F5" }}>Story</div>
-                <div style={{ fontSize: 11.5, color: "#A1A1AA" }}>24-hour mutual friends</div>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ height: 36, padding: "0 14px", borderRadius: 999 }}
-                onClick={onAddStory}
-              >
-                <Plus size={16} />
-                Add
-              </button>
-            </div>
-            <StoriesStrip
-              me={profile}
-              storyGroups={storyGroups}
-              onAddStory={onAddStory}
-              onOpenGroup={onOpenStoryGroup}
-            />
-            {storyGroups.length === 0 ? (
-              <div style={{ padding: "36px 16px", textAlign: "center", color: "#A1A1AA", fontSize: 13 }}>
-                <Sparkles size={30} color="#FCA5A5" style={{ opacity: 0.75, marginBottom: 8 }} />
-                <div style={{ fontWeight: 600, color: "#F4F4F5" }}>No active stories</div>
-                <div style={{ marginTop: 4 }}>Click Add to share a text, photo, or video for 24 hours.</div>
-              </div>
-            ) : (
-              storyGroups.map((group) => (
+        <div
+          className="sidebar-tabs-viewport"
+          onPointerDown={handleTabPointerDown}
+          onPointerUp={handleTabPointerUp}
+        >
+          <div
+            className="sidebar-tabs-track"
+            style={{ transform: `translateX(-${activeTabIndex * 25}%)` }}
+          >
+            {/* Panel 0: CHATS */}
+            <div className="sidebar-tab-panel">
+              <div className="filter-pill-row">
                 <button
-                  key={group.authorId}
                   type="button"
-                  className="conv-item"
-                  onClick={() => onOpenStoryGroup(group)}
+                  className={`filter-pill-btn ${chatFilter === "ALL" ? "active" : ""}`}
+                  onClick={() => setChatFilter("ALL")}
                 >
-                  <div className={`story-ring-outer ${group.hasUnviewed ? "unviewed" : "viewed"}`}>
-                    <Avatar
-                      initials={group.authorInitials}
-                      photoUrl={group.authorPhotoUrl}
-                      size={40}
-                      accent={group.hasUnviewed}
-                    />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div
-                      style={{
-                        fontWeight: 600,
-                        fontSize: 14,
-                        color: "#F4F4F5",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap"
-                      }}
-                    >
-                      {group.authorId === profile.userId ? "My Story" : group.authorDisplayName}
-                    </div>
-                    <div style={{ fontSize: 12, color: group.hasUnviewed ? "#FCA5A5" : "#A1A1AA" }}>
-                      {group.stories.length} active ·{" "}
-                      {formatTime(group.stories[group.stories.length - 1]?.createdAt)}
-                    </div>
-                  </div>
+                  All
                 </button>
-              ))
-            )}
-          </div>
-        ) : (
-          <>
-            <div className="filter-pill-row">
-              <button
-                type="button"
-                className={`filter-pill-btn ${chatFilter === "ALL" ? "active" : ""}`}
-                onClick={() => setChatFilter("ALL")}
-              >
-                All
-              </button>
-              <button
-                type="button"
-                className={`filter-pill-btn ${chatFilter === "ONLINE" ? "active" : ""}`}
-                onClick={() => setChatFilter("ONLINE")}
-              >
-                <span className="online-pill-dot" />
-                Online
-              </button>
-              <button
-                type="button"
-                className={`filter-pill-btn ${chatFilter === "GROUPS" ? "active" : ""}`}
-                onClick={() => setChatFilter("GROUPS")}
-              >
-                <Users size={13} />
-                Groups
-              </button>
-            </div>
-
-            <div className="conv-list">
-              {visibleItems.length === 0 ? (
-                <div style={{ padding: "36px 16px", textAlign: "center", color: "#A1A1AA", fontSize: 13 }}>
-                  {chatFilter === "GROUPS" ? (
-                    <>
-                      <Users size={32} color="#FCA5A5" style={{ opacity: 0.7, marginBottom: 8 }} />
-                      <div style={{ fontWeight: 600, color: "#F4F4F5" }}>No groups yet</div>
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        style={{ marginTop: 12, height: 34 }}
-                        onClick={onOpenCreateGroup}
-                      >
-                        <Plus size={14} /> New Group
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      <MessageCircle size={32} color="#FCA5A5" style={{ opacity: 0.7, marginBottom: 8 }} />
-                      <div style={{ fontWeight: 600, color: "#F4F4F5" }}>
-                        {chatFilter === "ONLINE" ? "No one online right now" : "No chats yet"}
-                      </div>
-                      <div style={{ marginTop: 4 }}>
-                        {chatFilter === "ONLINE"
-                          ? "Switch to All to see all conversations."
-                          : "Search a friend's exact @username above to begin."}
-                      </div>
-                    </>
+                <button
+                  type="button"
+                  className={`filter-pill-btn ${chatFilter === "UNREAD" ? "active" : ""}`}
+                  onClick={() => setChatFilter("UNREAD")}
+                >
+                  <MatMarkChatUnread size={13} />
+                  Unread
+                  {totalUnread > 0 && (
+                    <span style={{ fontWeight: 700, color: chatFilter === "UNREAD" ? "#fff" : "#FCA5A5" }}>
+                      ({totalUnread > 99 ? "99+" : totalUnread})
+                    </span>
                   )}
-                </div>
-              ) : (
-                visibleItems.map((item) => {
-                  if (item.kind === "GROUP") {
-                    const g = item.group;
-                    const isActive = activeThreadKind === "GROUP" && activeThreadId === g.id;
-                    const unread = groupUnreadCountFor(g, profile.userId);
-                    const typing = groupTypingLabel(g, profile.userId, nowMs);
+                </button>
+                <button
+                  type="button"
+                  className={`filter-pill-btn ${chatFilter === "GROUPS" ? "active" : ""}`}
+                  onClick={() => setChatFilter("GROUPS")}
+                >
+                  <MatGroups size={13} />
+                  Groups
+                </button>
+              </div>
+
+              <div className="conv-list">
+                {visibleItems.length === 0 ? (
+                  <div style={{ padding: "36px 16px", textAlign: "center", color: "#A1A1AA", fontSize: 13 }}>
+                    {chatFilter === "GROUPS" ? (
+                      <>
+                        <MatGroups size={32} color="#FCA5A5" style={{ opacity: 0.7, marginBottom: 8 }} />
+                        <div style={{ fontWeight: 600, color: "#F4F4F5" }}>No groups yet</div>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ marginTop: 12, height: 34 }}
+                          onClick={onOpenCreateGroup}
+                        >
+                          <MatAdd size={15} /> New Group
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <MatChatBubble size={32} color="#FCA5A5" style={{ opacity: 0.7, marginBottom: 8 }} />
+                        <div style={{ fontWeight: 600, color: "#F4F4F5" }}>
+                          {chatFilter === "UNREAD" ? "All caught up!" : "No chats yet"}
+                        </div>
+                        <div style={{ marginTop: 4 }}>
+                          {chatFilter === "UNREAD"
+                            ? "You have no unread messages."
+                            : "Search a friend's exact @username above to begin."}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : (
+                  visibleItems.map((item) => {
+                    if (item.kind === "GROUP") {
+                      const g = item.group;
+                      const isActive = activeThreadKind === "GROUP" && activeThreadId === g.id;
+                      const unread = groupUnreadCountFor(g, profile.userId);
+                      const typing = groupTypingLabel(g, profile.userId, nowMs);
+                      const prefix =
+                        g.lastMessageType !== "NONE" && g.lastMessageSenderId
+                          ? g.lastMessageSenderId === profile.userId
+                            ? "You: "
+                            : `${(g.lastMessageSenderName || "").split(/\s+/)[0] || "Member"}: `
+                          : "";
+                      return (
+                        <button
+                          key={`grp_${g.id}`}
+                          type="button"
+                          className={`conv-item ${isActive ? "active" : ""}`}
+                          onClick={() => onSelectGroup(g.id)}
+                        >
+                          <Avatar
+                            initials={g.initials}
+                            photoUrl={g.photoUrl}
+                            size={44}
+                            accent={isActive || unread > 0}
+                          />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                              <span
+                                style={{
+                                  fontWeight: 600,
+                                  fontSize: 14,
+                                  color: "#F4F4F5",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: 5,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                <MatGroups size={13} color="#FCA5A5" style={{ flexShrink: 0 }} />
+                                {g.name}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 11,
+                                  color: unread > 0 ? "#FCA5A5" : "#71717A",
+                                  flexShrink: 0
+                                }}
+                              >
+                                {formatTime(g.lastMessageAt)}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "space-between",
+                                gap: 6,
+                                marginTop: 2
+                              }}
+                            >
+                              <div
+                                className={typing ? "typing-label" : ""}
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  fontSize: 12.5,
+                                  color: unread > 0 ? "#F4F4F5" : "#A1A1AA",
+                                  fontWeight: unread > 0 ? 500 : 400,
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap",
+                                  flex: 1,
+                                  minWidth: 0
+                                }}
+                              >
+                                {!typing && g.lastMessageType === "VOICE" && <MatMic size={12} color="#FCA5A5" />}
+                                {!typing && g.lastMessageType === "IMAGE" && <MatImage size={12} color="#FCA5A5" />}
+                                {!typing && g.lastMessageType === "VIDEO" && <MatVideocam size={12} color="#FCA5A5" />}
+                                {!typing && g.lastMessageType === "FILE" && <MatInsertDriveFile size={12} color="#FCA5A5" />}
+                                <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
+                                  {typing || `${prefix}${g.lastMessagePreview}`}
+                                </span>
+                              </div>
+                              {unread > 0 && (
+                                <span
+                                  style={{
+                                    minWidth: 20,
+                                    height: 20,
+                                    padding: "0 6px",
+                                    borderRadius: 999,
+                                    background: "#EF4444",
+                                    color: "#fff",
+                                    fontSize: 11,
+                                    fontWeight: 700,
+                                    flexShrink: 0,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center"
+                                  }}
+                                >
+                                  {unread > 99 ? "99+" : unread}
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: 11, marginTop: 2, color: "#71717A" }}>
+                              {g.memberUids.length} members
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    }
+
+                    const conv = item.conv;
+                    const peer = peerOf(conv, profile.userId);
+                    const presence = presenceMap[peer.uid];
+                    const online = isEffectivelyOnline(presence, nowMs);
+                    const typing = isPeerTyping(conv, profile.userId, nowMs);
+                    const status = presence ? formatPresenceLabel(presence, nowMs) : `@${peer.username}`;
+                    const isActive = activeThreadKind === "DM" && activeThreadId === conv.id;
+                    const unread = unreadCountFor(conv, profile.userId);
                     const prefix =
-                      g.lastMessageType !== "NONE" && g.lastMessageSenderId
-                        ? g.lastMessageSenderId === profile.userId
-                          ? "You: "
-                          : `${(g.lastMessageSenderName || "").split(/\s+/)[0] || "Member"}: `
+                      conv.lastMessageSenderId === profile.userId && conv.lastMessageType !== "NONE"
+                        ? "You: "
                         : "";
+
                     return (
-                      <button
-                        key={`grp_${g.id}`}
-                        type="button"
+                      <div
+                        key={`dm_${conv.id}`}
                         className={`conv-item ${isActive ? "active" : ""}`}
-                        onClick={() => onSelectGroup(g.id)}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => onSelectConversation(conv.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") onSelectConversation(conv.id);
+                        }}
                       >
-                        <Avatar
-                          initials={g.initials}
-                          photoUrl={g.photoUrl}
-                          size={44}
-                          accent={isActive || unread > 0}
-                        />
+                        <button
+                          type="button"
+                          className="avatar-click-btn"
+                          title={`View ${peer.displayName}'s profile`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onViewProfile({
+                              userId: peer.uid,
+                              username: peer.username,
+                              displayName: peer.displayName,
+                              avatarInitials: peer.initials,
+                              photoUrl: peer.photoUrl,
+                              isMe: false,
+                              canStartChat: false
+                            });
+                          }}
+                        >
+                          <Avatar
+                            initials={peer.initials}
+                            photoUrl={peer.photoUrl}
+                            size={44}
+                            accent={isActive || unread > 0}
+                            showOnlineDot
+                            isOnline={online}
+                          />
+                        </button>
                         <div style={{ flex: 1, minWidth: 0 }}>
                           <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
                             <span
@@ -986,16 +1199,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 fontWeight: 600,
                                 fontSize: 14,
                                 color: "#F4F4F5",
-                                display: "inline-flex",
-                                alignItems: "center",
-                                gap: 5,
                                 overflow: "hidden",
                                 textOverflow: "ellipsis",
                                 whiteSpace: "nowrap"
                               }}
                             >
-                              <Users size={12} color="#FCA5A5" style={{ flexShrink: 0 }} />
-                              {g.name}
+                              {peer.displayName}
                             </span>
                             <span
                               style={{
@@ -1004,7 +1213,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 flexShrink: 0
                               }}
                             >
-                              {formatTime(g.lastMessageAt)}
+                              {formatTime(conv.lastMessageAt)}
                             </span>
                           </div>
                           <div
@@ -1032,11 +1241,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 minWidth: 0
                               }}
                             >
-                              {!typing && g.lastMessageType === "VOICE" && <Mic size={12} color="#FCA5A5" />}
-                              {!typing && g.lastMessageType === "IMAGE" && <ImageIcon size={12} color="#FCA5A5" />}
-                              {!typing && g.lastMessageType === "VIDEO" && <Video size={12} color="#FCA5A5" />}
+                              {!typing && conv.lastMessageType === "VOICE" && <MatMic size={12} color="#FCA5A5" />}
+                              {!typing && conv.lastMessageType === "IMAGE" && <MatImage size={12} color="#FCA5A5" />}
+                              {!typing && conv.lastMessageType === "VIDEO" && <MatVideocam size={12} color="#FCA5A5" />}
+                              {!typing && conv.lastMessageType === "FILE" && <MatInsertDriveFile size={12} color="#FCA5A5" />}
                               <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                                {typing || `${prefix}${g.lastMessagePreview}`}
+                                {typing ? "typing…" : `${prefix}${conv.lastMessagePreview}`}
                               </span>
                             </div>
                             {unread > 0 && (
@@ -1060,139 +1270,319 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               </span>
                             )}
                           </div>
-                          <div style={{ fontSize: 11, marginTop: 2, color: "#71717A" }}>
-                            {g.memberUids.length} members
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  }
-
-                  const conv = item.conv;
-                  const peer = peerOf(conv, profile.userId);
-                  const presence = presenceMap[peer.uid];
-                  const online = isEffectivelyOnline(presence, nowMs);
-                  const typing = isPeerTyping(conv, profile.userId, nowMs);
-                  const status = presence ? formatPresenceLabel(presence, nowMs) : `@${peer.username}`;
-                  const isActive = activeThreadKind === "DM" && activeThreadId === conv.id;
-                  const unread = unreadCountFor(conv, profile.userId);
-                  const prefix =
-                    conv.lastMessageSenderId === profile.userId && conv.lastMessageType !== "NONE"
-                      ? "You: "
-                      : "";
-
-                  return (
-                    <button
-                      key={`dm_${conv.id}`}
-                      type="button"
-                      className={`conv-item ${isActive ? "active" : ""}`}
-                      onClick={() => onSelectConversation(conv.id)}
-                    >
-                      <Avatar
-                        initials={peer.initials}
-                        photoUrl={peer.photoUrl}
-                        size={44}
-                        accent={isActive || unread > 0}
-                        showOnlineDot
-                        isOnline={online}
-                      />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
-                          <span
+                          <div
                             style={{
-                              fontWeight: 600,
-                              fontSize: 14,
-                              color: "#F4F4F5",
+                              fontSize: 11,
+                              marginTop: 2,
+                              color: online ? "#22C55E" : "#71717A",
                               overflow: "hidden",
                               textOverflow: "ellipsis",
                               whiteSpace: "nowrap"
                             }}
                           >
-                            {peer.displayName}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: 11,
-                              color: unread > 0 ? "#FCA5A5" : "#71717A",
-                              flexShrink: 0
-                            }}
-                          >
-                            {formatTime(conv.lastMessageAt)}
-                          </span>
-                        </div>
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            gap: 6,
-                            marginTop: 2
-                          }}
-                        >
-                          <div
-                            className={typing ? "typing-label" : ""}
-                            style={{
-                              display: "flex",
-                              alignItems: "center",
-                              gap: 4,
-                              fontSize: 12.5,
-                              color: unread > 0 ? "#F4F4F5" : "#A1A1AA",
-                              fontWeight: unread > 0 ? 500 : 400,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: "nowrap",
-                              flex: 1,
-                              minWidth: 0
-                            }}
-                          >
-                            {!typing && conv.lastMessageType === "VOICE" && <Mic size={12} color="#FCA5A5" />}
-                            {!typing && conv.lastMessageType === "IMAGE" && <ImageIcon size={12} color="#FCA5A5" />}
-                            {!typing && conv.lastMessageType === "VIDEO" && <Video size={12} color="#FCA5A5" />}
-                            <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-                              {typing ? "typing…" : `${prefix}${conv.lastMessagePreview}`}
-                            </span>
+                            {status}
                           </div>
-                          {unread > 0 && (
-                            <span
-                              style={{
-                                minWidth: 20,
-                                height: 20,
-                                padding: "0 6px",
-                                borderRadius: 999,
-                                background: "#EF4444",
-                                color: "#fff",
-                                fontSize: 11,
-                                fontWeight: 700,
-                                flexShrink: 0,
-                                display: "inline-flex",
-                                alignItems: "center",
-                                justifyContent: "center"
-                              }}
-                            >
-                              {unread > 99 ? "99+" : unread}
-                            </span>
-                          )}
                         </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Panel 1: STORIES */}
+            <div className="sidebar-tab-panel">
+              <div className="conv-list" style={{ marginTop: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0 4px 6px" }}>
+                  <div>
+                    <div style={{ fontSize: 16, fontWeight: 700, color: "#F4F4F5" }}>Stories</div>
+                    <div style={{ fontSize: 11.5, color: "#A1A1AA" }}>24-hour mutual friends</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ height: 36, padding: "0 14px", borderRadius: 999 }}
+                    onClick={onAddStory}
+                  >
+                    <MatAdd size={16} />
+                    Add
+                  </button>
+                </div>
+                <StoriesStrip
+                  me={profile}
+                  storyGroups={storyGroups}
+                  onAddStory={onAddStory}
+                  onOpenGroup={onOpenStoryGroup}
+                />
+                {storyGroups.length === 0 ? (
+                  <div style={{ padding: "36px 16px", textAlign: "center", color: "#A1A1AA", fontSize: 13 }}>
+                    <MatAutoAwesome size={30} color="#FCA5A5" style={{ opacity: 0.75, marginBottom: 8 }} />
+                    <div style={{ fontWeight: 600, color: "#F4F4F5" }}>No active stories</div>
+                    <div style={{ marginTop: 4 }}>Click Add to share a text, photo, or video for 24 hours.</div>
+                  </div>
+                ) : (
+                  storyGroups.map((group) => (
+                    <div
+                      key={group.authorId}
+                      className="conv-item"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => onOpenStoryGroup(group)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") onOpenStoryGroup(group);
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="avatar-click-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onViewProfile({
+                            userId: group.authorId,
+                            username: group.authorUsername,
+                            displayName: group.authorDisplayName,
+                            avatarInitials: group.authorInitials,
+                            photoUrl: group.authorPhotoUrl,
+                            isMe: group.authorId === profile.userId,
+                            canStartChat: group.authorId !== profile.userId
+                          });
+                        }}
+                      >
+                        <div className={`story-ring-outer ${group.hasUnviewed ? "unviewed" : "viewed"}`}>
+                          <Avatar
+                            initials={group.authorInitials}
+                            photoUrl={group.authorPhotoUrl}
+                            size={40}
+                            accent={group.hasUnviewed}
+                          />
+                        </div>
+                      </button>
+                      <div style={{ flex: 1, minWidth: 0 }}>
                         <div
                           style={{
-                            fontSize: 11,
-                            marginTop: 2,
-                            color: online ? "#22C55E" : "#71717A",
+                            fontWeight: 600,
+                            fontSize: 14,
+                            color: "#F4F4F5",
                             overflow: "hidden",
                             textOverflow: "ellipsis",
                             whiteSpace: "nowrap"
                           }}
                         >
-                          {status}
+                          {group.authorId === profile.userId ? "My Story" : group.authorDisplayName}
+                        </div>
+                        <div style={{ fontSize: 12, color: group.hasUnviewed ? "#FCA5A5" : "#A1A1AA" }}>
+                          {group.stories.length} active ·{" "}
+                          {formatTime(group.stories[group.stories.length - 1]?.createdAt)}
                         </div>
                       </div>
-                    </button>
-                  );
-                })
-              )}
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
-          </>
-        )}
+
+            {/* Panel 2: CALLS (grouped by date) */}
+            <div className="sidebar-tab-panel">
+              <div className="conv-list" style={{ marginTop: 12 }}>
+                <div style={{ padding: "0 4px 6px" }}>
+                  <div style={{ fontSize: 16, fontWeight: 700, color: "#F4F4F5" }}>Calls</div>
+                  <div style={{ fontSize: 11.5, color: "#A1A1AA" }}>Recent audio calls grouped by day</div>
+                </div>
+                {groupedCallLogs.length === 0 ? (
+                  <div style={{ padding: "40px 16px", textAlign: "center", color: "#A1A1AA", fontSize: 13 }}>
+                    <MatCall size={32} color="#FCA5A5" style={{ opacity: 0.7, marginBottom: 8 }} />
+                    <div style={{ fontWeight: 600, color: "#F4F4F5" }}>No calls yet</div>
+                    <div style={{ marginTop: 4 }}>Open any chat and tap the call button to talk.</div>
+                  </div>
+                ) : (
+                  groupedCallLogs.map((bucket) => (
+                    <React.Fragment key={bucket.label}>
+                      <div className="call-date-header">{bucket.label}</div>
+                      {bucket.items.map((log) => {
+                        const isMissed = log.outcome === "MISSED" || log.outcome === "DECLINED";
+                        const online = isEffectivelyOnline(presenceMap[log.peerUid], nowMs);
+                        const label =
+                          log.outcome === "CONNECTED" && log.durationMs > 0
+                            ? `${log.direction === "OUTGOING" ? "Outgoing" : "Incoming"} · ${formatDuration(log.durationMs)}`
+                            : log.outcome === "MISSED"
+                              ? "Missed"
+                              : log.outcome === "DECLINED"
+                                ? "Declined"
+                                : log.outcome === "CANCELLED"
+                                  ? "Cancelled"
+                                  : log.direction === "OUTGOING"
+                                    ? "Outgoing"
+                                    : "Incoming";
+                        return (
+                          <div key={log.id} className="conv-item" style={{ cursor: "default" }}>
+                            <button
+                              type="button"
+                              className="avatar-click-btn"
+                              onClick={() =>
+                                onViewProfile({
+                                  userId: log.peerUid,
+                                  username: log.peerUsername,
+                                  displayName: log.peerName,
+                                  avatarInitials: log.peerInitials,
+                                  photoUrl: log.peerPhotoUrl,
+                                  isMe: false,
+                                  canStartChat: true
+                                })
+                              }
+                            >
+                              <Avatar
+                                initials={log.peerInitials}
+                                photoUrl={log.peerPhotoUrl}
+                                size={42}
+                                showOnlineDot
+                                isOnline={online}
+                              />
+                            </button>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div
+                                style={{
+                                  fontWeight: 600,
+                                  fontSize: 14,
+                                  color: isMissed ? "#FCA5A5" : "#F4F4F5",
+                                  overflow: "hidden",
+                                  textOverflow: "ellipsis",
+                                  whiteSpace: "nowrap"
+                                }}
+                              >
+                                {log.peerName}
+                              </div>
+                              <div
+                                style={{
+                                  display: "flex",
+                                  alignItems: "center",
+                                  gap: 4,
+                                  fontSize: 12,
+                                  color: isMissed ? "#EF4444" : "#A1A1AA"
+                                }}
+                              >
+                                {log.outcome === "MISSED" ? (
+                                  <MatCallMissed size={13} color="#EF4444" />
+                                ) : log.direction === "OUTGOING" ? (
+                                  <MatCallMade size={13} color="#22C55E" />
+                                ) : (
+                                  <MatCallReceived size={13} color="#38BDF8" />
+                                )}
+                                <span>{label} · {formatTime(log.createdAt)}</span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="icon-btn call-btn"
+                              disabled={callActive}
+                              style={{ width: 34, height: 34 }}
+                              title="Call back"
+                              aria-label={`Call ${log.peerName}`}
+                              onClick={() =>
+                                onStartVoiceCallByUid({
+                                  uid: log.peerUid,
+                                  displayName: log.peerName,
+                                  username: log.peerUsername,
+                                  initials: log.peerInitials,
+                                  photoUrl: log.peerPhotoUrl
+                                })
+                              }
+                            >
+                              <MatCall size={16} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 30, height: 30 }}
+                              title="Delete call log"
+                              aria-label="Delete call log"
+                              onClick={() => onDeleteCallLog(log.id)}
+                            >
+                              <MatDeleteOutline size={15} color="#71717A" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Panel 3: SETTINGS */}
+            <div className="sidebar-tab-panel">
+              <div className="conv-list" style={{ marginTop: 12, gap: 10, padding: "4px 6px" }}>
+                <div style={{ fontSize: 16, fontWeight: 700, color: "#F4F4F5", padding: "0 4px" }}>
+                  Settings
+                </div>
+                <button
+                  type="button"
+                  className="glass-panel"
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 12,
+                    padding: 12,
+                    borderRadius: 16,
+                    cursor: "pointer",
+                    border: "1px solid var(--border)",
+                    color: "inherit",
+                    textAlign: "left"
+                  }}
+                  onClick={() =>
+                    onViewProfile({
+                      userId: profile.userId,
+                      username: profile.username,
+                      displayName: profile.displayName,
+                      avatarInitials: profile.avatarInitials,
+                      photoUrl: profile.photoUrl,
+                      email: profile.email,
+                      createdAt: profile.createdAt,
+                      isMe: true,
+                      canStartChat: false
+                    })
+                  }
+                >
+                  <Avatar initials={profile.avatarInitials} photoUrl={profile.photoUrl} size={46} showOnlineDot isOnline />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: 14.5 }}>{profile.displayName}</div>
+                    <div style={{ fontSize: 12.5, color: "#FCA5A5" }}>@{profile.username}</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ width: "100%", height: 42 }}
+                  onClick={onOpenSettings}
+                >
+                  <MatSettings size={18} /> Open Full Settings
+                </button>
+                <div
+                  className="glass-panel"
+                  style={{
+                    padding: 12,
+                    borderRadius: 14,
+                    fontSize: 12,
+                    color: "#A1A1AA",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8
+                  }}
+                >
+                  <MatLock size={16} color="#22C55E" />
+                  <span>All photos, videos, voice notes, and files are end-to-end encrypted on your device before upload.</span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  style={{ width: "100%", height: 40, color: "#FCA5A5" }}
+                  onClick={onSignOut}
+                >
+                  <MatLogout size={17} /> Log Out
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </aside>
 
       {/* Right Pane: Active DM or Group Conversation */}
@@ -1210,8 +1600,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           e.preventDefault();
           setDragging(false);
           const file = e.dataTransfer.files?.[0];
-          if (file && file.type.startsWith("image/")) handlePhotoFile(file);
-          else if (file && file.type.startsWith("video/")) handleVideoFile(file);
+          if (!file) return;
+          if (file.type.startsWith("image/")) handlePhotoFile(file);
+          else if (file.type.startsWith("video/")) handleVideoFile(file);
+          else handleDocFile(file);
         }}
       >
         {!hasActiveThread ? (
@@ -1231,13 +1623,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
               src="./assets/klyro_icon.png"
               alt="KLYRO"
               style={{
-                width: 72,
-                height: 72,
-                borderRadius: 20,
-                padding: 8,
-                background: "#FFFFFF",
+                width: 84,
+                height: 84,
                 objectFit: "contain",
-                boxShadow: "0 8px 28px rgba(56,189,248,0.22)"
+                filter: "drop-shadow(0 10px 26px rgba(56,189,248,0.28))"
               }}
             />
             <h2 style={{ margin: "6px 0 0", fontSize: 21 }}>Select a conversation</h2>
@@ -1315,7 +1704,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   title="Start voice call (audio only)"
                   aria-label="Start voice call"
                 >
-                  <Phone size={18} />
+                  <MatCall size={18} />
                 </button>
               )}
               {activeGroup && (
@@ -1326,7 +1715,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   title="Group Info"
                   aria-label="Group Info"
                 >
-                  <Info size={19} />
+                  <MatInfo size={19} />
                 </button>
               )}
               <button
@@ -1344,16 +1733,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 title="Search messages in this chat"
                 aria-label="Search messages in this chat"
               >
-                <Search size={19} color={inChatSearchOpen ? "#EF4444" : undefined} />
+                <MatSearch size={19} color={inChatSearchOpen ? "#EF4444" : undefined} />
               </button>
               {sendingMedia && (
-                <span style={{ fontSize: 12, color: "#FCA5A5" }}>Uploading media…</span>
+                <span style={{ fontSize: 12, color: "#FCA5A5" }}>Encrypting &amp; uploading…</span>
               )}
             </header>
 
             {inChatSearchOpen && (
               <div className="in-chat-search-bar">
-                <Search size={15} color="#A1A1AA" />
+                <MatSearch size={15} color="#A1A1AA" />
                 <input
                   ref={inChatSearchInputRef}
                   value={inChatQuery}
@@ -1388,7 +1777,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   }
                   aria-label="Previous match"
                 >
-                  <ChevronUp size={16} />
+                  <MatChevronUp size={16} />
                 </button>
                 <button
                   type="button"
@@ -1398,7 +1787,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   onClick={() => setSearchMatchIdx((i) => (i + 1) % searchMatches.length)}
                   aria-label="Next match"
                 >
-                  <ChevronDown size={16} />
+                  <MatChevronDown size={16} />
                 </button>
                 <button
                   type="button"
@@ -1410,7 +1799,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   }}
                   aria-label="Close message search"
                 >
-                  <X size={16} />
+                  <MatClose size={16} />
                 </button>
               </div>
             )}
@@ -1471,14 +1860,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           setReactPickerMsgId((curr) => (curr === msg.id ? null : msg.id))
                         }
                       >
-                        <Smile size={15} />
+                        <MatMood size={15} />
                       </button>
                       <button
                         type="button"
                         title="Reply"
                         onClick={() => startReply(msg)}
                       >
-                        <Reply size={15} />
+                        <MatReply size={15} />
                       </button>
                       {isMine && msg.type === "TEXT" && (
                         <button
@@ -1486,7 +1875,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           title="Edit"
                           onClick={() => startEdit(msg)}
                         >
-                          <Pencil size={14} />
+                          <MatEdit size={14} />
                         </button>
                       )}
                       {isMine && (
@@ -1496,7 +1885,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                           title="Delete"
                           onClick={() => setDeleteConfirmMsg(msg)}
                         >
-                          <Trash2 size={14} />
+                          <MatDeleteOutline size={14} />
                         </button>
                       )}
                     </div>
@@ -1511,12 +1900,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       className={`msg-row ${isMine ? "mine" : "peer"}`}
                     >
                       {!isMine && (
-                        <Avatar
-                          initials={senderMeta.initials}
-                          photoUrl={senderMeta.photoUrl}
-                          size={26}
-                          accent={false}
-                        />
+                        <button
+                          type="button"
+                          className="avatar-click-btn"
+                          title={`View ${senderMeta.name}'s profile`}
+                          onClick={() =>
+                            onViewProfile({
+                              userId: msg.senderId,
+                              username: msg.senderUsername,
+                              displayName: senderMeta.name,
+                              avatarInitials: senderMeta.initials,
+                              photoUrl: senderMeta.photoUrl,
+                              isMe: false,
+                              canStartChat: Boolean(activeGroup)
+                            })
+                          }
+                        >
+                          <Avatar
+                            initials={senderMeta.initials}
+                            photoUrl={senderMeta.photoUrl}
+                            size={26}
+                            accent={false}
+                          />
+                        </button>
                       )}
                       {isMine && hoverBar}
 
@@ -1562,9 +1968,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               <span>{formatTime(msg.createdAt)}</span>
                               {isMine &&
                                 (readByPeer ? (
-                                  <CheckCheck size={14} color="#38BDF8" strokeWidth={2.5} />
+                                  <MatDoneAll size={14} color="#38BDF8" />
                                 ) : (
-                                  <Check size={14} color="rgba(255,255,255,0.65)" />
+                                  <MatCheck size={14} color="rgba(255,255,255,0.65)" />
                                 ))}
                             </div>
                           </div>
@@ -1578,7 +1984,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               !(activeGroup && !isMine) &&
                               msg.type === "TEXT" &&
                               msg.text &&
-                              msg.text.length < 180
+                              msg.text.length < 180 &&
+                              !msg.text.match(/\S{32,}/)
                                 ? "inline-text"
                                 : ""
                             } ${isSearchHit ? "search-hit" : ""} ${isFlashing ? "flash-target" : ""}`}
@@ -1607,29 +2014,55 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               </button>
                             )}
 
-                            {!isDeleted && msg.type === "IMAGE" && photoSrc && (
-                              <img
-                                src={photoSrc}
-                                alt="Shared photo"
-                                className="msg-photo"
-                                onClick={() => setLightboxSrc(photoSrc)}
+                            {!isDeleted && msg.type === "IMAGE" && (photoSrc || (msg.isEncrypted && (msg.imageUrl || msg.imageBase64))) && activeThreadId && (
+                              <EncryptedPhoto
+                                messageId={msg.id}
+                                chatId={activeThreadId}
+                                myUid={profile.userId}
+                                source={msg.imageUrl || msg.imageBase64 || photoSrc || ""}
+                                isEncrypted={msg.isEncrypted}
+                                encMime={msg.encMime}
+                                encKeys={msg.encKeys}
+                                onOpenLightbox={(resolved) => setLightboxSrc(resolved)}
                               />
                             )}
-                            {!isDeleted && msg.type === "VIDEO" && videoSrc && (
-                              <video
-                                src={videoSrc}
-                                controls
-                                preload="metadata"
-                                playsInline
-                                className="msg-video"
+                            {!isDeleted && msg.type === "VIDEO" && videoSrc && activeThreadId && (
+                              <EncryptedVideo
+                                messageId={msg.id}
+                                chatId={activeThreadId}
+                                myUid={profile.userId}
+                                source={videoSrc}
+                                isEncrypted={msg.isEncrypted}
+                                encMime={msg.encMime}
+                                encKeys={msg.encKeys}
+                              />
+                            )}
+                            {!isDeleted && msg.type === "FILE" && msg.fileUrl?.startsWith("https://") && activeThreadId && (
+                              <EncryptedFileCard
+                                messageId={msg.id}
+                                chatId={activeThreadId}
+                                myUid={profile.userId}
+                                fileUrl={msg.fileUrl}
+                                fileName={msg.encFileName || msg.fileName || "attachment"}
+                                fileSize={msg.encSize || msg.fileSize}
+                                isEncrypted={msg.isEncrypted}
+                                encMime={msg.encMime || msg.fileMime}
+                                encKeys={msg.encKeys}
+                                onNotify={onNotify}
                               />
                             )}
                             {!isDeleted && msg.type === "VOICE" && msg.audioBase64 && (
                               <VoicePlayer
+                                messageId={msg.id}
+                                chatId={activeThreadId || undefined}
+                                myUid={profile.userId}
                                 audioBase64={msg.audioBase64}
                                 durationMs={msg.audioDurationMs || 0}
                                 waveform={msg.waveform || []}
                                 isMine={isMine}
+                                isEncrypted={msg.isEncrypted}
+                                encMime={msg.encMime}
+                                encKeys={msg.encKeys}
                               />
                             )}
                             {isDeleted ? (
@@ -1639,6 +2072,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             )}
 
                             <span className="msg-meta">
+                              {!isDeleted && msg.isEncrypted && (
+                                <MatLock size={11} color="rgba(255,255,255,0.72)" />
+                              )}
                               {!isDeleted && msg.editedAt && (
                                 <span className="msg-edited-label">edited</span>
                               )}
@@ -1646,9 +2082,9 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               {!isDeleted &&
                                 isMine &&
                                 (readByPeer ? (
-                                  <CheckCheck size={14} color="#38BDF8" strokeWidth={2.5} />
+                                  <MatDoneAll size={14} color="#38BDF8" />
                                 ) : (
-                                  <Check size={14} color="rgba(255,255,255,0.72)" />
+                                  <MatCheck size={14} color="rgba(255,255,255,0.72)" />
                                 ))}
                             </span>
                           </div>
@@ -1723,7 +2159,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   onClick={cancelReplyOrEdit}
                   aria-label="Cancel"
                 >
-                  <X size={16} />
+                  <MatClose size={16} />
                 </button>
               </div>
             )}
@@ -1750,6 +2186,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 if (f) handleVideoFile(f);
               }}
             />
+            <input
+              ref={docFileInputRef}
+              type="file"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (f) handleDocFile(f);
+              }}
+            />
 
             <footer className="composer">
               {recording ? (
@@ -1765,7 +2211,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   }}
                 >
                   <button type="button" className="icon-btn" onClick={cancelVoice} aria-label="Cancel">
-                    <Trash2 size={18} color="#FCA5A5" />
+                    <MatDeleteOutline size={18} color="#FCA5A5" />
                   </button>
                   <span
                     style={{
@@ -1799,7 +2245,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     onClick={stopRecording}
                     aria-label="Stop recording"
                   >
-                    <Square size={16} />
+                    <MatStop size={18} />
                   </button>
                 </div>
               ) : voicePreview ? (
@@ -1815,7 +2261,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   }}
                 >
                   <button type="button" className="icon-btn" onClick={cancelVoice} aria-label="Discard">
-                    <Trash2 size={18} color="#FCA5A5" />
+                    <MatDeleteOutline size={18} color="#FCA5A5" />
                   </button>
                   <div style={{ flex: 1 }}>
                     <VoicePlayer
@@ -1832,7 +2278,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                     onClick={sendVoice}
                     aria-label="Send voice note"
                   >
-                    <Send size={17} />
+                    <MatSend size={18} />
                   </button>
                 </div>
               ) : (
@@ -1845,7 +2291,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       aria-label="Emoji picker"
                       style={{ width: 38, height: 38, borderRadius: "50%" }}
                     >
-                      <Smile size={20} color={showEmoji ? "#EF4444" : undefined} />
+                      <MatMood size={21} color={showEmoji ? "#EF4444" : undefined} />
                     </button>
                     <textarea
                       ref={composerInputRef}
@@ -1878,11 +2324,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             setShowEmoji(false);
                             setShowAttachMenu((v) => !v);
                           }}
-                          title="Attach photo or video"
-                          aria-label="Attach photo or video"
+                          title="Attach encrypted photo, video, or file"
+                          aria-label="Attach photo, video, or file"
                           style={{ width: 38, height: 38, borderRadius: "50%" }}
                         >
-                          <Paperclip size={19} color={showAttachMenu ? "#EF4444" : undefined} />
+                          <MatAttachFile size={20} color={showAttachMenu ? "#EF4444" : undefined} />
                         </button>
                         {showAttachMenu && (
                           <div
@@ -1891,7 +2337,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               position: "absolute",
                               bottom: 48,
                               right: 0,
-                              minWidth: 185,
+                              minWidth: 215,
                               zIndex: 45
                             }}
                           >
@@ -1902,7 +2348,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 fileInputRef.current?.click();
                               }}
                             >
-                              <ImageIcon size={15} color="#FCA5A5" /> Photo
+                              <MatImage size={16} color="#FCA5A5" /> Encrypted Photo
                             </button>
                             <button
                               type="button"
@@ -1911,7 +2357,16 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 videoInputRef.current?.click();
                               }}
                             >
-                              <Video size={15} color="#FCA5A5" /> Video (up to 30 MB)
+                              <MatVideocam size={16} color="#FCA5A5" /> Encrypted Video (25 MB)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowAttachMenu(false);
+                                docFileInputRef.current?.click();
+                              }}
+                            >
+                              <MatInsertDriveFile size={16} color="#FCA5A5" /> Encrypted File (25 MB)
                             </button>
                           </div>
                         )}
@@ -1926,17 +2381,17 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       onClick={handleSendText}
                       aria-label={editingMsg ? "Save edit" : "Send message"}
                     >
-                      {editingMsg ? <Check size={20} /> : <Send size={19} />}
+                      {editingMsg ? <MatCheck size={22} /> : <MatSend size={20} />}
                     </button>
                   ) : (
                     <button
                       type="button"
                       className="composer-circle-btn"
                       onClick={startRecording}
-                      title="Record voice note"
+                      title="Record encrypted voice note"
                       aria-label="Record voice note"
                     >
-                      <Mic size={20} />
+                      <MatMic size={22} />
                     </button>
                   )}
                 </>
@@ -1947,10 +2402,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
 
         {dragging && (
           <div className="drop-overlay">
-            <Upload size={38} color="#EF4444" />
-            <div style={{ fontSize: 16, fontWeight: 700 }}>Drop photo or video to send</div>
+            <MatUpload size={40} color="#EF4444" />
+            <div style={{ fontSize: 16, fontWeight: 700 }}>Drop photo, video, or file to encrypt &amp; send</div>
             <div style={{ fontSize: 13, color: "#A1A1AA" }}>
-              Uploads free via Catbox HTTPS (photos up to 10 MB, videos up to 30 MB)
+              End-to-end encrypted on your device before uploading (up to 25 MB)
             </div>
           </div>
         )}
@@ -1985,11 +2440,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             })}
           </div>
           <button type="button" onClick={() => startReply(contextMenu.msg)}>
-            <Reply size={15} /> Reply
+            <MatReply size={15} /> Reply
           </button>
           {contextMenu.isMine && contextMenu.msg.type === "TEXT" && (
             <button type="button" onClick={() => startEdit(contextMenu.msg)}>
-              <Pencil size={15} /> Edit
+              <MatEdit size={15} /> Edit
             </button>
           )}
           {contextMenu.msg.text && (
@@ -2001,7 +2456,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 setContextMenu(null);
               }}
             >
-              <Copy size={15} /> Copy
+              <MatContentCopy size={15} /> Copy
             </button>
           )}
           {contextMenu.isMine && (
@@ -2013,7 +2468,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 setContextMenu(null);
               }}
             >
-              <Trash2 size={15} /> Delete
+              <MatDeleteOutline size={15} /> Delete
             </button>
           )}
         </div>
@@ -2051,14 +2506,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   await onDeleteMessage(id);
                 }}
               >
-                <Trash2 size={15} /> Delete
+                <MatDeleteOutline size={15} /> Delete
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Lightbox for full-screen image */}
+      {/* Lightbox for crisp HD full-screen image */}
       {lightboxSrc && (
         <div
           className="modal-backdrop"
@@ -2068,8 +2523,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <img
             src={lightboxSrc}
             alt="Full view"
-            style={{ maxWidth: "90vw", maxHeight: "90vh", borderRadius: 14, objectFit: "contain" }}
+            className="lightbox-img-crisp"
           />
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ position: "fixed", top: 18, right: 18, background: "rgba(0,0,0,0.65)" }}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLightboxSrc(null);
+            }}
+            aria-label="Close photo"
+          >
+            <MatClose size={22} color="#fff" />
+          </button>
         </div>
       )}
     </div>

@@ -97,10 +97,12 @@ object WyzeNotificationHelper {
     fun ensureChannelsAndCleanLegacy(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.cancel(LEGACY_FOREGROUND_NOTIFICATION_ID)
+        nm.cancel(FOREGROUND_SYNC_NOTIFICATION_ID)
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_BACKGROUND) }
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES) }
+        runCatching { nm.deleteNotificationChannel(CHANNEL_SYNC) }
 
         val msgSoundUri = WyzeSoundEngine.messageToneUri(context)
         val msgAudioAttrs = AudioAttributes.Builder()
@@ -153,44 +155,6 @@ object WyzeNotificationHelper {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         nm.createNotificationChannel(callsChannel)
-
-        val syncChannel = NotificationChannel(
-            CHANNEL_SYNC,
-            "Background Connection",
-            NotificationManager.IMPORTANCE_MIN
-        ).apply {
-            description = "Keeps KLYRO ready to receive calls and messages when closed."
-            setShowBadge(false)
-            enableLights(false)
-            enableVibration(false)
-            setSound(null, null)
-            lockscreenVisibility = Notification.VISIBILITY_SECRET
-        }
-        nm.createNotificationChannel(syncChannel)
-    }
-
-    fun buildForegroundSyncNotification(context: Context): Notification {
-        ensureChannelsAndCleanLegacy(context)
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pi = PendingIntent.getActivity(
-            context,
-            FOREGROUND_SYNC_NOTIFICATION_ID,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return NotificationCompat.Builder(context, CHANNEL_SYNC)
-            .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("KLYRO")
-            .setContentText("Ready for calls & messages")
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setSilent(true)
-            .setOngoing(true)
-            .setShowWhen(false)
-            .setContentIntent(pi)
-            .build()
     }
 
     /**

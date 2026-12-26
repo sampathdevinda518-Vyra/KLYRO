@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -63,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import com.example.call.CallPhase
 import com.example.call.VoiceCallManager
 import com.example.data.repository.CallLogRepository
@@ -173,14 +177,28 @@ fun WyzeChatApp(
     val isSendingMedia by viewModel.isSendingMedia.collectAsStateWithLifecycle()
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
     val profileError by viewModel.profileError.collectAsStateWithLifecycle()
-    val lightboxImage by viewModel.lightboxImage.collectAsStateWithLifecycle()
+    val lightboxPayload by viewModel.lightboxPayload.collectAsStateWithLifecycle()
     val lightboxVideoUrl by viewModel.lightboxVideoUrl.collectAsStateWithLifecycle()
     val viewedProfile by viewModel.viewedProfile.collectAsStateWithLifecycle()
     val storyGroups by viewModel.storyGroups.collectAsStateWithLifecycle()
     val isPublishingStory by viewModel.isPublishingStory.collectAsStateWithLifecycle()
     val toastMessage by viewModel.toastMessage.collectAsStateWithLifecycle()
 
+    val scope = rememberCoroutineScope()
     var currentTab by remember { mutableStateOf(WyzeTab.CHATS) }
+    val pagerState = rememberPagerState(initialPage = WyzeTab.CHATS.ordinal) { WyzeTab.entries.size }
+    LaunchedEffect(pagerState.currentPage) {
+        val target = WyzeTab.entries.getOrNull(pagerState.currentPage)
+        if (target != null && target != currentTab) {
+            currentTab = target
+            if (target == WyzeTab.SETTINGS) viewModel.clearProfileError()
+        }
+    }
+    val selectTab: (WyzeTab) -> Unit = { tab ->
+        if (tab == WyzeTab.SETTINGS) viewModel.clearProfileError()
+        currentTab = tab
+        scope.launch { pagerState.animateScrollToPage(tab.ordinal) }
+    }
     var showCreateStory by remember { mutableStateOf(false) }
     var showFriendsScreen by remember { mutableStateOf(false) }
     var showProfileScreen by remember { mutableStateOf(false) }
@@ -269,8 +287,9 @@ fun WyzeChatApp(
                     }
                 )
             } else {
-                LaunchedEffect(profile.userId) {
+                LaunchedEffect(profile.userId, profile.username) {
                     viewModel.markOnlineIfReady()
+                    viewModel.ensureE2eeRegistered(context, profile)
                 }
 
                 // Silent notification listener (no ongoing foreground banner)
@@ -409,6 +428,7 @@ fun WyzeChatApp(
                                     MessageType.IMAGE -> "Sent a photo"
                                     MessageType.VIDEO -> "Sent a video"
                                     MessageType.VOICE -> "Sent a voice note"
+                                    MessageType.FILE -> "Sent a file"
                                     else -> "New message"
                                 }
                             }
@@ -452,6 +472,7 @@ fun WyzeChatApp(
                                     MessageType.IMAGE -> "Sent a photo"
                                     MessageType.VIDEO -> "Sent a video"
                                     MessageType.VOICE -> "Sent a voice note"
+                                    MessageType.FILE -> "Sent a file"
                                     else -> "New message"
                                 }
                             }
@@ -521,6 +542,53 @@ fun WyzeChatApp(
                     onSignOut()
                 }
 
+                val openEncryptedMediaFile: (String, com.example.model.ChatMessage, Boolean) -> Unit = { chatId, msg, isVideo ->
+                    val source = if (isVideo) msg.videoUrl else msg.fileUrl
+                    if (source.isNullOrBlank()) {
+                        viewModel.showToast("Missing encrypted file link.")
+                    } else {
+                        scope.launch {
+                            viewModel.showToast(if (isVideo) "Decrypting video…" else "Decrypting file…")
+                            val plain = com.example.media.FreeCloudImageService.downloadAndDecryptBytes(
+                                context = context,
+                                source = source,
+                                chatId = chatId,
+                                myUid = profile.userId,
+                                encKeys = msg.encKeys
+                            )
+                            if (plain == null) {
+                                viewModel.showToast("Unable to decrypt on this device.")
+                                return@launch
+                            }
+                            runCatching {
+                                val outDir = java.io.File(context.cacheDir, "klyro_shared").apply { mkdirs() }
+                                val rawName = (msg.effectiveFileName ?: if (isVideo) "video.mp4" else "file")
+                                    .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                                    .take(80)
+                                    .ifBlank { if (isVideo) "video.mp4" else "file.bin" }
+                                val outFile = java.io.File(outDir, "${msg.id.take(10)}_$rawName")
+                                outFile.writeBytes(plain)
+                                if (isVideo) {
+                                    viewModel.openVideoLightbox(android.net.Uri.fromFile(outFile).toString())
+                                } else {
+                                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                                        context,
+                                        "${context.packageName}.fileprovider",
+                                        outFile
+                                    )
+                                    val viewIntent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+                                        setDataAndType(uri, msg.effectiveMime ?: "*/*")
+                                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }
+                                    context.startActivity(android.content.Intent.createChooser(viewIntent, "Open decrypted file"))
+                                }
+                            }.onFailure {
+                                viewModel.showToast("Saved locally, no app found to open this file type.")
+                            }
+                        }
+                    }
+                }
+
                 val renderChatDetail: @Composable (Conversation, Boolean) -> Unit = { conv, showBack ->
                     val peerPresence = peerPresenceMap[conv.peerUid(profile.userId)]
                     ChatDetailPane(
@@ -553,8 +621,8 @@ fun WyzeChatApp(
                         onStopRecording = viewModel::stopVoiceRecordingToPreview,
                         onCancelVoiceNote = viewModel::cancelVoiceNote,
                         onToggleVoicePreview = viewModel::toggleVoicePreview,
-                        onSendVoicePreview = { reply -> viewModel.sendVoicePreview(conv, profile, reply) },
-                        onToggleVoicePlay = viewModel::toggleVoicePlay,
+                        onSendVoicePreview = { reply -> viewModel.sendVoicePreview(context, conv, profile, reply) },
+                        onToggleVoicePlay = { msg -> viewModel.toggleVoicePlay(context, conv.id, msg) },
                         onSeekVoice = viewModel::seekVoice,
                         onToggleReaction = { msg, emoji -> viewModel.toggleReaction(conv.id, msg, emoji) },
                         onEditMessage = { msgId, text -> viewModel.editMessage(conv.id, msgId, text) },
@@ -572,7 +640,13 @@ fun WyzeChatApp(
                             }
                         },
                         isCallActive = callState.phase != CallPhase.IDLE,
-                        onPermissionDeniedToast = viewModel::showToast
+                        onPermissionDeniedToast = viewModel::showToast,
+                        onSendFile = { uri, reply ->
+                            viewModel.sendFile(context, uri, conv, profile, reply)
+                        },
+                        onOpenEncryptedLightbox = viewModel::openEncryptedLightbox,
+                        onOpenEncryptedVideo = { msg -> openEncryptedMediaFile(conv.id, msg, true) },
+                        onOpenFile = { msg -> openEncryptedMediaFile(conv.id, msg, false) }
                     )
                 }
 
@@ -607,8 +681,8 @@ fun WyzeChatApp(
                         onStopRecording = viewModel::stopVoiceRecordingToPreview,
                         onCancelVoiceNote = viewModel::cancelVoiceNote,
                         onToggleVoicePreview = viewModel::toggleVoicePreview,
-                        onSendVoicePreview = { reply -> viewModel.sendGroupVoicePreview(group, profile, reply) },
-                        onToggleVoicePlay = viewModel::toggleVoicePlay,
+                        onSendVoicePreview = { reply -> viewModel.sendGroupVoicePreview(context, group, profile, reply) },
+                        onToggleVoicePlay = { msg -> viewModel.toggleVoicePlay(context, group.id, msg) },
                         onSeekVoice = viewModel::seekVoice,
                         onToggleReaction = { msg, emoji -> viewModel.toggleGroupReaction(group.id, msg, emoji) },
                         onEditMessage = { msgId, text -> viewModel.editGroupMessage(group.id, msgId, text) },
@@ -628,7 +702,14 @@ fun WyzeChatApp(
                             viewModel.removeGroupMember(group, memberUid, memberName)
                         },
                         onLeaveGroup = { viewModel.leaveGroup(group) {} },
-                        onPermissionDeniedToast = viewModel::showToast
+                        onPermissionDeniedToast = viewModel::showToast,
+                        onViewProfile = viewModel::viewProfile,
+                        onSendFile = { uri, reply ->
+                            viewModel.sendGroupFile(context, uri, group, profile, reply)
+                        },
+                        onOpenEncryptedLightbox = viewModel::openEncryptedLightbox,
+                        onOpenEncryptedVideo = { msg -> openEncryptedMediaFile(group.id, msg, true) },
+                        onOpenFile = { msg -> openEncryptedMediaFile(group.id, msg, false) }
                     )
                 }
 
@@ -686,7 +767,8 @@ fun WyzeChatApp(
                                     )
                                 }
                             },
-                            onDeleteLog = viewModel::deleteCallLog
+                            onDeleteLog = viewModel::deleteCallLog,
+                            onViewProfile = viewModel::viewProfile
                         )
 
                         WyzeTab.SETTINGS -> SettingsTabScreen(
@@ -740,10 +822,7 @@ fun WyzeChatApp(
                                             }
                                             NavigationBarItem(
                                                 selected = selected,
-                                                onClick = {
-                                                    if (tab == WyzeTab.SETTINGS) viewModel.clearProfileError()
-                                                    currentTab = tab
-                                                },
+                                                onClick = { selectTab(tab) },
                                                 icon = {
                                                     TabBadgeIcon(
                                                         icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -798,10 +877,7 @@ fun WyzeChatApp(
                                             }
                                             NavigationRailItem(
                                                 selected = selected,
-                                                onClick = {
-                                                    if (tab == WyzeTab.SETTINGS) viewModel.clearProfileError()
-                                                    currentTab = tab
-                                                },
+                                                onClick = { selectTab(tab) },
                                                 icon = {
                                                     TabBadgeIcon(
                                                         icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -847,20 +923,21 @@ fun WyzeChatApp(
                                 } else if (activeGroup != null) {
                                     BackHandler { viewModel.closeGroup() }
                                 } else if (currentTab != WyzeTab.CHATS) {
-                                    BackHandler { currentTab = WyzeTab.CHATS }
+                                    BackHandler { selectTab(WyzeTab.CHATS) }
                                 }
 
-                                AnimatedContent(
-                                    targetState = Triple(activeConversation?.id, activeGroup?.id, currentTab),
-                                    transitionSpec = { fadeIn(tween(90)) togetherWith fadeOut(tween(70)) },
-                                    label = "klyro_main_nav"
-                                ) { (convId, grpId, tab) ->
-                                    val liveConv = convId?.let { id -> conversations.firstOrNull { it.id == id } }
-                                    val liveGroup = grpId?.let { id -> groups.firstOrNull { it.id == id } }
-                                    when {
-                                        liveConv != null -> renderChatDetail(liveConv, true)
-                                        liveGroup != null -> renderGroupDetail(liveGroup, true)
-                                        else -> renderTabContent(tab)
+                                val liveConv = activeConversation
+                                val liveGroup = activeGroup
+                                if (liveConv != null) {
+                                    renderChatDetail(liveConv, true)
+                                } else if (liveGroup != null) {
+                                    renderGroupDetail(liveGroup, true)
+                                } else {
+                                    HorizontalPager(
+                                        state = pagerState,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) { page ->
+                                        renderTabContent(WyzeTab.entries[page])
                                     }
                                 }
                             }
@@ -869,9 +946,12 @@ fun WyzeChatApp(
                 }
 
                 // Lightboxes
-                lightboxImage?.let { source ->
+                lightboxPayload?.let { payload ->
                     ImageLightboxDialog(
-                        imageSource = source,
+                        imageSource = payload.source,
+                        isEncrypted = payload.isEncrypted,
+                        chatId = payload.chatId,
+                        encKeys = payload.encKeys,
                         onDismiss = viewModel::closeLightbox
                     )
                 }

@@ -1,7 +1,7 @@
 import type { Timestamp } from "firebase/firestore";
 
 export type VisualMode = "PERFORMANCE" | "BALANCED" | "APPEARANCE";
-export type MessageType = "NONE" | "TEXT" | "VOICE" | "IMAGE" | "VIDEO";
+export type MessageType = "NONE" | "TEXT" | "VOICE" | "IMAGE" | "VIDEO" | "FILE";
 export type StoryMediaType = "TEXT" | "IMAGE" | "VIDEO";
 
 export interface UserProfile {
@@ -12,6 +12,8 @@ export interface UserProfile {
   email?: string;
   photoUrl?: string;
   avatarInitials: string;
+  e2eePublicKey?: string;
+  e2eeDevices?: Record<string, string>;
   createdAt?: Timestamp | null;
   lastSeen?: Timestamp | null;
 }
@@ -23,6 +25,8 @@ export interface DirectoryEntry {
   displayName: string;
   photoUrl?: string;
   avatarInitials: string;
+  e2eePublicKey?: string;
+  e2eeDevices?: Record<string, string>;
   createdAt?: Timestamp | null;
   lastSeen?: Timestamp | null;
 }
@@ -130,6 +134,16 @@ export interface ChatMessage {
   audioBase64?: string;
   audioDurationMs?: number;
   waveform?: number[];
+  fileUrl?: string;
+  fileName?: string;
+  fileMime?: string;
+  fileSize?: number;
+  isEncrypted?: boolean;
+  encVersion?: number;
+  encMime?: string;
+  encFileName?: string;
+  encSize?: number;
+  encKeys?: Record<string, { epk: string; iv: string; wk: string }>;
   isDeleted?: boolean;
   editedAt?: Timestamp | null;
   reactions?: Record<string, string>;
@@ -138,6 +152,20 @@ export interface ChatMessage {
   replyToPreview?: string;
   replyToType?: MessageType;
   readBy: string[];
+  createdAt?: Timestamp | null;
+}
+
+export interface CallLogEntry {
+  id: string;
+  conversationId: string;
+  peerUid: string;
+  peerName: string;
+  peerUsername: string;
+  peerInitials: string;
+  peerPhotoUrl?: string;
+  direction: "INCOMING" | "OUTGOING";
+  outcome: "CONNECTED" | "MISSED" | "DECLINED" | "ENDED" | "CANCELLED";
+  durationMs: number;
   createdAt?: Timestamp | null;
 }
 
@@ -250,7 +278,7 @@ declare global {
   }
 }
 
-export const ONLINE_TTL_MS = 95_000;
+export const ONLINE_TTL_MS = 180_000;
 export const TYPING_TTL_MS = 6_500;
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
@@ -330,6 +358,10 @@ export function formatMessagePreview(msg: ChatMessage): string {
   if (msg.type === "VIDEO") return msg.text ? `Video: ${msg.text}` : "Video";
   if (msg.type === "VOICE") {
     return `Voice note (${formatDuration(msg.audioDurationMs ?? 0)})`;
+  }
+  if (msg.type === "FILE") {
+    const name = msg.encFileName || msg.fileName || "File";
+    return msg.text ? `File: ${name}` : name;
   }
   return (msg.text || "Message").slice(0, 160);
 }
@@ -474,4 +506,24 @@ export function formatMemberSince(ts?: Timestamp | null): string {
   const ms = timestampToMs(ts);
   if (!ms) return "KLYRO Member";
   return `Joined ${new Date(ms).toLocaleDateString([], { month: "short", year: "numeric" })}`;
+}
+
+export function formatCallDateHeader(ts?: Timestamp | null, nowMs = Date.now()): string {
+  const ms = timestampToMs(ts);
+  if (!ms) return "Recent";
+  const date = new Date(ms);
+  const now = new Date(nowMs);
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfDate) / 86_400_000);
+  if (diffDays <= 0) return "Today";
+  if (diffDays === 1) return "Yesterday";
+  return date.toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+}
+
+export function formatFileSize(bytes?: number): string {
+  if (!bytes || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

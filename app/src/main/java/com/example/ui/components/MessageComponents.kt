@@ -53,7 +53,9 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.InsertEmoticon
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Stop
@@ -159,7 +161,12 @@ fun WyzeMessageBubble(
     onTapReplyQuote: (String) -> Unit,
     onLongPressMessage: (ChatMessage) -> Unit,
     onToggleReaction: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    chatId: String = "",
+    onAvatarClick: (() -> Unit)? = null,
+    onOpenEncryptedLightbox: ((String, String, Map<String, Map<String, String>>) -> Unit)? = null,
+    onOpenEncryptedVideo: ((ChatMessage) -> Unit)? = null,
+    onOpenFile: ((ChatMessage) -> Unit)? = null
 ) {
     val visualMode = LocalVisualMode.current
     var dragOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
@@ -249,13 +256,19 @@ fun WyzeMessageBubble(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (!isMine) {
-                    ChatAvatar(
-                        initials = avatarInitials,
-                        photoUrl = avatarPhotoUrl,
-                        size = 26.dp,
-                        accent = false,
-                        modifier = Modifier.padding(end = 6.dp, bottom = 2.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 6.dp, bottom = 2.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = onAvatarClick != null) { onAvatarClick?.invoke() }
+                    ) {
+                        ChatAvatar(
+                            initials = avatarInitials,
+                            photoUrl = avatarPhotoUrl,
+                            size = 26.dp,
+                            accent = false
+                        )
+                    }
                 }
                 Column(
                     modifier = Modifier
@@ -350,7 +363,7 @@ fun WyzeMessageBubble(
                                 val ctx = LocalContext.current
                                 var retryTick by remember(message.id) { mutableIntStateOf(0) }
                                 val loadState by produceState<PhotoLoadState>(
-                                    initialValue = if (!imgSource.startsWith("https://")) {
+                                    initialValue = if (!message.isEncrypted && !imgSource.startsWith("https://")) {
                                         MediaCompression.decodeImageBitmap(message.id, imgSource)
                                             ?.let { PhotoLoadState.Loaded(it) }
                                             ?: PhotoLoadState.Loading
@@ -360,23 +373,41 @@ fun WyzeMessageBubble(
                                     key3 = retryTick
                                 ) {
                                     if (retryTick > 0) value = PhotoLoadState.Loading
-                                    value = FreeCloudImageService.loadImageState(
-                                        context = ctx,
-                                        cacheKey = message.id,
-                                        source = imgSource,
-                                        forceRefresh = retryTick > 0
-                                    )
+                                    value = if (message.isEncrypted && chatId.isNotBlank()) {
+                                        FreeCloudImageService.loadEncryptedImageState(
+                                            context = ctx,
+                                            cacheKey = "enc_${chatId}_${message.id}",
+                                            source = imgSource,
+                                            chatId = chatId,
+                                            myUid = myUid,
+                                            encKeys = message.encKeys
+                                        )
+                                    } else {
+                                        FreeCloudImageService.loadImageState(
+                                            context = ctx,
+                                            cacheKey = message.id,
+                                            source = imgSource,
+                                            forceRefresh = retryTick > 0
+                                        )
+                                    }
                                 }
                                 when (val st = loadState) {
                                     is PhotoLoadState.Loaded -> Image(
                                         bitmap = st.bitmap,
                                         contentDescription = "Shared photo, tap to zoom",
                                         contentScale = ContentScale.Crop,
+                                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 140.dp, max = 260.dp)
                                             .clip(RoundedCornerShape(12.dp))
-                                            .clickable { onOpenLightbox(imgSource) }
+                                            .clickable {
+                                                if (message.isEncrypted && chatId.isNotBlank() && onOpenEncryptedLightbox != null) {
+                                                    onOpenEncryptedLightbox(imgSource, chatId, message.encKeys)
+                                                } else {
+                                                    onOpenLightbox(imgSource)
+                                                }
+                                            }
                                             .testTag("chat_photo_thumb")
                                     )
                                     PhotoLoadState.Loading -> Box(
@@ -401,7 +432,7 @@ fun WyzeMessageBubble(
                                     ) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Icon(Icons.Rounded.BrokenImage, contentDescription = "Retry photo", tint = CrimsonSoft, modifier = Modifier.size(24.dp))
-                                            Text("Tap to retry", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                            Text(st.reason, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                         }
                                     }
                                 }
@@ -416,11 +447,69 @@ fun WyzeMessageBubble(
                                 VideoMessageCard(
                                     videoUrl = url,
                                     durationMs = message.videoDurationMs ?: 0L,
-                                    onOpenVideo = onOpenVideoLightbox
+                                    onOpenVideo = { rawUrl ->
+                                        if (message.isEncrypted && onOpenEncryptedVideo != null) {
+                                            onOpenEncryptedVideo(message)
+                                        } else {
+                                            onOpenVideoLightbox(rawUrl)
+                                        }
+                                    }
                                 )
                             }
                             message.text?.takeIf { it.isNotBlank() }?.let { caption ->
                                 Text(caption, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                            }
+                        }
+
+                        MessageType.FILE -> {
+                            val fileName = message.effectiveFileName ?: "Attachment"
+                            val sizeBytes = message.effectiveFileSize ?: 0L
+                            val sizeLabel = if (sizeBytes >= 1024 * 1024) {
+                                String.format(java.util.Locale.US, "%.1f MB", sizeBytes / (1024f * 1024f))
+                            } else if (sizeBytes >= 1024) {
+                                "${sizeBytes / 1024} KB"
+                            } else if (sizeBytes > 0) {
+                                "$sizeBytes B"
+                            } else "File"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black.copy(alpha = 0.25f))
+                                    .clickable { onOpenFile?.invoke(message) }
+                                    .padding(10.dp)
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (isMine) Color.White.copy(alpha = 0.18f) else CrimsonPrimary.copy(alpha = 0.18f))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.InsertDriveFile,
+                                        contentDescription = "File attachment",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = fileName,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (message.isEncrypted) "$sizeLabel · Encrypted" else sizeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.7f),
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
 
@@ -456,6 +545,14 @@ fun WyzeMessageBubble(
                         horizontalArrangement = Arrangement.End,
                         modifier = Modifier.align(Alignment.End)
                     ) {
+                        if (message.isEncrypted && !message.isDeleted) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "End-to-end encrypted",
+                                tint = if (isMine) Color.White.copy(alpha = 0.72f) else TextTertiary,
+                                modifier = Modifier.size(11.dp).padding(end = 2.dp)
+                            )
+                        }
                         if (message.isEdited) {
                             Text(
                                 text = "edited · ",
@@ -701,7 +798,8 @@ fun WyzeChatComposer(
     onToggleVoicePreview: () -> Unit,
     onSendVoicePreview: () -> Unit,
     onSeekVoice: (String, Float) -> Unit,
-    onPermissionDeniedToast: (String) -> Unit
+    onPermissionDeniedToast: (String) -> Unit,
+    onSendFile: (Uri) -> Unit = {}
 ) {
     val context = LocalContext.current
     val visualMode = LocalVisualMode.current
@@ -721,11 +819,15 @@ fun WyzeChatComposer(
             if (caption != null) onDraftChange("")
         }
     }
+    val handlePickedFile: (Uri?) -> Unit = { uri ->
+        if (uri != null) onSendFile(uri)
+    }
 
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), handlePickedImage)
     val photoFallback = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), handlePickedImage)
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), handlePickedVideo)
     val videoFallback = rememberLauncherForActivityResult(ActivityResultContracts.GetContent(), handlePickedVideo)
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), handlePickedFile)
 
     val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) onStartRecording()
@@ -948,6 +1050,20 @@ fun WyzeChatComposer(
                                                         AppLockManager.suppressNextBackgroundLock = false
                                                         onPermissionDeniedToast("Could not open video picker.")
                                                     }
+                                            }
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Encrypted File", color = TextPrimary) },
+                                        leadingIcon = { Icon(Icons.Rounded.InsertDriveFile, contentDescription = null, tint = CrimsonSoft) },
+                                        onClick = {
+                                            showAttachMenu = false
+                                            AppLockManager.suppressNextBackgroundLock = true
+                                            runCatching {
+                                                filePicker.launch(arrayOf("*/*"))
+                                            }.onFailure {
+                                                AppLockManager.suppressNextBackgroundLock = false
+                                                onPermissionDeniedToast("Could not open file picker.")
                                             }
                                         }
                                     )

@@ -206,20 +206,24 @@ object MediaCompression {
         withContext(Dispatchers.IO) {
             runCatching {
                 val bytes = readUriBytes(context, uri)
-                val decoded = decodeOrientedBitmap(context, bytes, 200)
-                val scaled = scaleDownIfNeeded(decoded, 200)
-                if (scaled !== decoded) decoded.recycle()
-
-                var quality = 74
+                var currentDim = 380
+                var quality = 82
                 var dataUrl = ""
-                for (attempt in 0..4) {
+                var bmp = decodeOrientedBitmap(context, bytes, currentDim)
+                for (attempt in 0..6) {
+                    val scaled = scaleDownIfNeeded(bmp, currentDim)
+                    if (scaled !== bmp) {
+                        bmp.recycle()
+                        bmp = scaled
+                    }
                     val baos = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)
                     dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
                     if (dataUrl.length <= 78_000) break
-                    quality = (quality - 12).coerceAtLeast(36)
+                    quality = (quality - 10).coerceAtLeast(42)
+                    currentDim = (currentDim * 0.85f).toInt().coerceAtLeast(220)
                 }
-                scaled.recycle()
+                bmp.recycle()
 
                 if (dataUrl.length > 78_000) {
                     error("Profile photo is too large. Please pick a simpler image.")

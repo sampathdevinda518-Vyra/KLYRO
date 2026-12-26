@@ -164,6 +164,30 @@ class VoiceNoteManager(private val context: Context) {
         startMediaPlayer(previewKey, file, durationMs)
     }
 
+    fun togglePlayBytes(messageId: String, audioBytes: ByteArray, fallbackDurationMs: Long = 0L) {
+        val current = _playbackState.value
+        if (current.activeMessageId == messageId) {
+            val mp = player
+            if (mp != null) {
+                if (mp.isPlaying) {
+                    mp.pause()
+                    _playbackState.value = current.copy(isPlaying = false, positionMs = mp.currentPosition.toLong())
+                } else {
+                    mp.start()
+                    _playbackState.value = current.copy(isPlaying = true)
+                }
+                return
+            }
+        }
+        stopPlayback()
+        runCatching {
+            val temp = File.createTempFile("klyro_play_", ".m4a", context.cacheDir)
+            temp.writeBytes(audioBytes)
+            playingTempFile = temp
+            startMediaPlayer(messageId, temp, fallbackDurationMs)
+        }
+    }
+
     private fun playNewBase64(messageId: String, base64: String, fallbackDurationMs: Long) {
         stopPlayback()
         runCatching {

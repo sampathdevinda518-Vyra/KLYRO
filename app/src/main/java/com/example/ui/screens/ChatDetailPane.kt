@@ -116,7 +116,11 @@ fun ChatDetailPane(
     onStartVoiceCall: () -> Unit,
     isCallActive: Boolean,
     onPermissionDeniedToast: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSendFile: (Uri, ReplyTarget?) -> Unit = { _, _ -> },
+    onOpenEncryptedLightbox: ((String, String, Map<String, Map<String, String>>) -> Unit)? = null,
+    onOpenEncryptedVideo: ((ChatMessage) -> Unit)? = null,
+    onOpenFile: ((ChatMessage) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -403,7 +407,22 @@ fun ChatDetailPane(
                                     },
                                     onTapReplyQuote = scrollToMessage,
                                     onLongPressMessage = { actionTarget = it },
-                                    onToggleReaction = { emoji -> onToggleReaction(msg, emoji) }
+                                    onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
+                                    chatId = conversation.id,
+                                    onAvatarClick = {
+                                        onViewProfile(
+                                            ViewedUserProfile(
+                                                userId = conversation.peerUid(me.userId),
+                                                username = peerUsername,
+                                                displayName = peerName,
+                                                initials = peerInitials,
+                                                photoUrl = peerPhotoUrl
+                                            )
+                                        )
+                                    },
+                                    onOpenEncryptedLightbox = onOpenEncryptedLightbox,
+                                    onOpenEncryptedVideo = onOpenEncryptedVideo,
+                                    onOpenFile = onOpenFile
                                 )
                             }
                         }
@@ -480,7 +499,12 @@ fun ChatDetailPane(
                 replyTarget = null
             },
             onSeekVoice = onSeekVoice,
-            onPermissionDeniedToast = onPermissionDeniedToast
+            onPermissionDeniedToast = onPermissionDeniedToast,
+            onSendFile = { uri ->
+                val target = replyTarget
+                onSendFile(uri, target)
+                replyTarget = null
+            }
         )
     }
 

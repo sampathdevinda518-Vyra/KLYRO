@@ -63,6 +63,8 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
              (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 80000)) &&
+             (!('e2eePublicKey' in data) || (data.e2eePublicKey is string && data.e2eePublicKey.size() <= 512)) &&
+             (!('e2eeDevices' in data) || (data.e2eeDevices is map && data.e2eeDevices.size() <= 12)) &&
              data.avatarInitials is string && data.avatarInitials.size() >= 1 && data.avatarInitials.size() <= 3 &&
              data.createdAt is timestamp &&
              isValidTimestamp(data.lastSeen);
@@ -73,6 +75,8 @@ service cloud.firestore {
              isValidUsername(data.username) &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50 &&
              (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 80000)) &&
+             (!('e2eePublicKey' in data) || (data.e2eePublicKey is string && data.e2eePublicKey.size() <= 512)) &&
+             (!('e2eeDevices' in data) || (data.e2eeDevices is map && data.e2eeDevices.size() <= 12)) &&
              data.avatarInitials is string && data.avatarInitials.size() >= 1 && data.avatarInitials.size() <= 3 &&
              data.createdAt is timestamp &&
              isValidTimestamp(data.lastSeen);
@@ -111,7 +115,7 @@ service cloud.firestore {
              (!('photoUrlA' in data) || (data.photoUrlA is string && data.photoUrlA.size() <= 80000)) &&
              (!('photoUrlB' in data) || (data.photoUrlB is string && data.photoUrlB.size() <= 80000)) &&
              data.lastMessagePreview is string && data.lastMessagePreview.size() <= 160 &&
-             data.lastMessageType in ['NONE', 'TEXT', 'VOICE', 'IMAGE', 'VIDEO'] &&
+             data.lastMessageType in ['NONE', 'TEXT', 'VOICE', 'IMAGE', 'VIDEO', 'FILE'] &&
              data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
              data.lastMessageAt is timestamp &&
              (!('unreadCounts' in data) || (data.unreadCounts is map && data.unreadCounts.size() <= 2)) &&
@@ -129,7 +133,7 @@ service cloud.firestore {
              (data.adminId in data.memberUids) &&
              data.members is map && data.members.size() <= 50 &&
              data.lastMessagePreview is string && data.lastMessagePreview.size() <= 160 &&
-             data.lastMessageType in ['NONE', 'TEXT', 'VOICE', 'IMAGE', 'VIDEO'] &&
+             data.lastMessageType in ['NONE', 'TEXT', 'VOICE', 'IMAGE', 'VIDEO', 'FILE'] &&
              data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
              data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 50 &&
              data.lastMessageAt is timestamp &&
@@ -143,15 +147,25 @@ service cloud.firestore {
       return data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
              isValidUsername(data.senderUsername) &&
              (!('senderDisplayName' in data) || (data.senderDisplayName is string && data.senderDisplayName.size() <= 50)) &&
-             data.type in ['TEXT', 'VOICE', 'IMAGE', 'VIDEO'] &&
+             data.type in ['TEXT', 'VOICE', 'IMAGE', 'VIDEO', 'FILE'] &&
              (!('text' in data) || (data.text is string && data.text.size() <= 2000)) &&
              (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500 && data.imageUrl.matches('^https://.*$'))) &&
-             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 450000)) &&
-             (!('imageMime' in data) || (data.imageMime is string && data.imageMime.size() <= 40)) &&
+             (!('imageBase64' in data) || (data.imageBase64 is string && data.imageBase64.size() <= 600000)) &&
+             (!('imageMime' in data) || (data.imageMime is string && data.imageMime.size() <= 80)) &&
              (!('videoUrl' in data) || (data.videoUrl is string && data.videoUrl.size() <= 500 && data.videoUrl.matches('^https://.*$'))) &&
-             (!('videoMime' in data) || (data.videoMime is string && data.videoMime.size() <= 40)) &&
+             (!('videoMime' in data) || (data.videoMime is string && data.videoMime.size() <= 80)) &&
              (!('videoDurationMs' in data) || (data.videoDurationMs is int && data.videoDurationMs >= 0 && data.videoDurationMs <= 600000)) &&
-             (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() <= 450000)) &&
+             (!('fileUrl' in data) || (data.fileUrl is string && data.fileUrl.size() <= 500 && data.fileUrl.matches('^https://.*$'))) &&
+             (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 160)) &&
+             (!('fileMime' in data) || (data.fileMime is string && data.fileMime.size() <= 120)) &&
+             (!('fileSize' in data) || (data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 50000000)) &&
+             (!('isEncrypted' in data) || data.isEncrypted is bool) &&
+             (!('encVersion' in data) || (data.encVersion is int && data.encVersion >= 1 && data.encVersion <= 5)) &&
+             (!('encMime' in data) || (data.encMime is string && data.encMime.size() <= 120)) &&
+             (!('encFileName' in data) || (data.encFileName is string && data.encFileName.size() <= 160)) &&
+             (!('encSize' in data) || (data.encSize is int && data.encSize >= 0 && data.encSize <= 50000000)) &&
+             (!('encKeys' in data) || (data.encKeys is map && data.encKeys.size() <= 80)) &&
+             (!('audioBase64' in data) || (data.audioBase64 is string && data.audioBase64.size() <= 600000)) &&
              (!('audioDurationMs' in data) || (data.audioDurationMs is int && data.audioDurationMs >= 0 && data.audioDurationMs <= 180000)) &&
              (!('waveform' in data) || (data.waveform is list && data.waveform.size() <= 64 && (data.waveform.size() == 0 || data.waveform[0] is number))) &&
              (!('isDeleted' in data) || data.isDeleted is bool) &&
@@ -160,7 +174,7 @@ service cloud.firestore {
              (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 160)) &&
              (!('replyToSenderName' in data) || (data.replyToSenderName is string && data.replyToSenderName.size() <= 50)) &&
              (!('replyToPreview' in data) || (data.replyToPreview is string && data.replyToPreview.size() <= 160)) &&
-             (!('replyToType' in data) || data.replyToType in ['TEXT', 'VOICE', 'IMAGE', 'VIDEO']) &&
+             (!('replyToType' in data) || data.replyToType in ['TEXT', 'VOICE', 'IMAGE', 'VIDEO', 'FILE']) &&
              data.readBy is list && data.readBy.size() >= 1 && data.readBy.size() <= 50 && data.readBy[0] is string &&
              data.createdAt is timestamp;
     }
@@ -226,7 +240,7 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'username', 'displayName', 'avatarInitials', 'createdAt', 'lastSeen']) &&
-                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'email', 'photoUrl', 'avatarInitials', 'createdAt', 'lastSeen']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'email', 'photoUrl', 'avatarInitials', 'e2eePublicKey', 'e2eeDevices', 'createdAt', 'lastSeen']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
@@ -235,7 +249,7 @@ service cloud.firestore {
                        request.auth.uid == userId &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'photoUrl', 'avatarInitials', 'lastSeen']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['username', 'displayName', 'photoUrl', 'avatarInitials', 'e2eePublicKey', 'e2eeDevices', 'lastSeen']);
 
       allow delete: if false;
 
@@ -264,7 +278,7 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().username == username &&
                        incoming().keys().hasAll(['userId', 'username', 'displayName', 'avatarInitials', 'createdAt', 'lastSeen']) &&
-                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'photoUrl', 'avatarInitials', 'createdAt', 'lastSeen']) &&
+                       incoming().keys().hasOnly(['userId', 'username', 'displayName', 'photoUrl', 'avatarInitials', 'e2eePublicKey', 'e2eeDevices', 'createdAt', 'lastSeen']) &&
                        isValidTimestamp(incoming().createdAt);
 
       allow update: if isSignedIn() &&
@@ -274,7 +288,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().username == existing().username &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'avatarInitials', 'lastSeen']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'avatarInitials', 'e2eePublicKey', 'e2eeDevices', 'lastSeen']);
 
       allow delete: if isSignedIn() &&
                        isValidUsername(username) &&
@@ -396,7 +410,7 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'reactions']) ||
                            // Sender only: edit text or soft-delete ("This message was deleted")
                            (existing().senderId == request.auth.uid &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'isDeleted', 'readBy', 'reactions', 'imageUrl', 'imageBase64', 'videoUrl', 'audioBase64', 'waveform']))
+                            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'isDeleted', 'readBy', 'reactions', 'imageUrl', 'imageBase64', 'videoUrl', 'fileUrl', 'audioBase64', 'waveform', 'isEncrypted', 'encKeys']))
                          );
 
         allow delete: if isSignedIn() &&
@@ -470,7 +484,7 @@ service cloud.firestore {
                          (
                            incoming().diff(existing()).affectedKeys().hasOnly(['readBy', 'reactions']) ||
                            (existing().senderId == request.auth.uid &&
-                            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'isDeleted', 'readBy', 'reactions', 'imageUrl', 'imageBase64', 'videoUrl', 'audioBase64', 'waveform']))
+                            incoming().diff(existing()).affectedKeys().hasOnly(['text', 'editedAt', 'isDeleted', 'readBy', 'reactions', 'imageUrl', 'imageBase64', 'videoUrl', 'fileUrl', 'audioBase64', 'waveform', 'isEncrypted', 'encKeys']))
                          );
 
         allow delete: if isSignedIn() &&

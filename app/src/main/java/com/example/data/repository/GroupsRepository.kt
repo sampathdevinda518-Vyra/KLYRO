@@ -413,6 +413,9 @@ class GroupsRepository(private val db: FirebaseFirestore) {
                     "imageUrl" to FieldValue.delete(),
                     "imageBase64" to FieldValue.delete(),
                     "videoUrl" to FieldValue.delete(),
+                    "fileUrl" to FieldValue.delete(),
+                    "isEncrypted" to FieldValue.delete(),
+                    "encKeys" to FieldValue.delete(),
                     "audioBase64" to FieldValue.delete(),
                     "waveform" to FieldValue.delete()
                 )

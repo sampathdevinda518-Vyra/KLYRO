@@ -115,7 +115,12 @@ fun GroupChatPane(
     onRemoveMember: (String, String) -> Unit,
     onLeaveGroup: () -> Unit,
     onPermissionDeniedToast: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onViewProfile: (com.example.model.ViewedUserProfile) -> Unit = {},
+    onSendFile: (Uri, ReplyTarget?) -> Unit = { _, _ -> },
+    onOpenEncryptedLightbox: ((String, String, Map<String, Map<String, String>>) -> Unit)? = null,
+    onOpenEncryptedVideo: ((ChatMessage) -> Unit)? = null,
+    onOpenFile: ((ChatMessage) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -361,7 +366,22 @@ fun GroupChatPane(
                                     },
                                     onTapReplyQuote = scrollToMessage,
                                     onLongPressMessage = { actionTarget = it },
-                                    onToggleReaction = { emoji -> onToggleReaction(msg, emoji) }
+                                    onToggleReaction = { emoji -> onToggleReaction(msg, emoji) },
+                                    chatId = group.id,
+                                    onAvatarClick = {
+                                        onViewProfile(
+                                            com.example.model.ViewedUserProfile(
+                                                userId = msg.senderId,
+                                                username = memberInfo.username,
+                                                displayName = senderName,
+                                                initials = memberInfo.initials,
+                                                photoUrl = memberInfo.photoUrl
+                                            )
+                                        )
+                                    },
+                                    onOpenEncryptedLightbox = onOpenEncryptedLightbox,
+                                    onOpenEncryptedVideo = onOpenEncryptedVideo,
+                                    onOpenFile = onOpenFile
                                 )
                             }
                         }
@@ -436,7 +456,12 @@ fun GroupChatPane(
                 replyTarget = null
             },
             onSeekVoice = onSeekVoice,
-            onPermissionDeniedToast = onPermissionDeniedToast
+            onPermissionDeniedToast = onPermissionDeniedToast,
+            onSendFile = { uri ->
+                val target = replyTarget
+                onSendFile(uri, target)
+                replyTarget = null
+            }
         )
     }
 

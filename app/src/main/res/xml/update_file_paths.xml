@@ -6,4 +6,7 @@
     <cache-path
         name="apk_updates_int"
         path="updates/" />
+    <cache-path
+        name="klyro_shared"
+        path="klyro_shared/" />
 </paths>

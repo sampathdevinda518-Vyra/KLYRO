@@ -1,24 +1,38 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play } from "lucide-react";
+import { MatLock, MatPause, MatPlayArrow } from "./MaterialIcons";
 import { base64ToAudioObjectUrl } from "../services/voiceService";
+import { fetchAndDecryptObjectUrl, type WrappedKeyEntry } from "../services/mediaCrypto";
 import { formatDuration } from "../types";
 
 interface VoicePlayerProps {
+  messageId?: string;
+  chatId?: string;
+  myUid?: string;
   audioBase64: string;
   durationMs: number;
   waveform: number[];
   isMine: boolean;
+  isEncrypted?: boolean;
+  encMime?: string;
+  encKeys?: Record<string, WrappedKeyEntry>;
 }
 
 export const VoicePlayer: React.FC<VoicePlayerProps> = ({
+  messageId,
+  chatId,
+  myUid,
   audioBase64,
   durationMs,
   waveform,
-  isMine
+  isMine,
+  isEncrypted = false,
+  encMime,
+  encKeys
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [decrypting, setDecrypting] = useState(false);
   const [positionMs, setPositionMs] = useState(0);
   const [totalMs, setTotalMs] = useState(Math.max(0, durationMs));
   const [error, setError] = useState<string | null>(null);
@@ -29,18 +43,51 @@ export const VoicePlayer: React.FC<VoicePlayerProps> = ({
   }, [waveform]);
 
   useEffect(() => {
-    try {
-      const url = base64ToAudioObjectUrl(audioBase64);
-      setObjectUrl(url);
+    let active = true;
+    let localUrlToRevoke: string | null = null;
+
+    if (isEncrypted && chatId && myUid) {
+      setDecrypting(true);
       setError(null);
-      return () => {
-        URL.revokeObjectURL(url);
-      };
-    } catch {
-      setError("Audio unavailable");
-      return undefined;
+      fetchAndDecryptObjectUrl(
+        `voice_${chatId}_${messageId || audioBase64.slice(0, 24)}`,
+        audioBase64,
+        chatId,
+        myUid,
+        encKeys,
+        encMime || "audio/mp4"
+      )
+        .then((url) => {
+          if (!active) return;
+          if (!url) {
+            setError("Encrypted on another device");
+          } else {
+            setObjectUrl(url);
+            setError(null);
+          }
+        })
+        .catch(() => {
+          if (active) setError("Could not decrypt audio");
+        })
+        .finally(() => {
+          if (active) setDecrypting(false);
+        });
+    } else {
+      try {
+        const url = base64ToAudioObjectUrl(audioBase64);
+        localUrlToRevoke = url;
+        setObjectUrl(url);
+        setError(null);
+      } catch {
+        setError("Audio unavailable");
+      }
     }
-  }, [audioBase64]);
+
+    return () => {
+      active = false;
+      if (localUrlToRevoke) URL.revokeObjectURL(localUrlToRevoke);
+    };
+  }, [audioBase64, isEncrypted, chatId, myUid, messageId, encMime, encKeys]);
 
   const toggle = async () => {
     const el = audioRef.current;
@@ -86,13 +133,14 @@ export const VoicePlayer: React.FC<VoicePlayerProps> = ({
       <button
         type="button"
         onClick={toggle}
+        disabled={decrypting || !objectUrl}
         aria-label={playing ? "Pause voice note" : "Play voice note"}
         style={{
           width: 34,
           height: 34,
           borderRadius: "50%",
           border: "none",
-          cursor: "pointer",
+          cursor: decrypting || !objectUrl ? "default" : "pointer",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -101,7 +149,13 @@ export const VoicePlayer: React.FC<VoicePlayerProps> = ({
           color: "#fff"
         }}
       >
-        {playing ? <Pause size={16} /> : <Play size={16} style={{ marginLeft: 1 }} />}
+        {decrypting ? (
+          <MatLock size={15} />
+        ) : playing ? (
+          <MatPause size={18} />
+        ) : (
+          <MatPlayArrow size={20} />
+        )}
       </button>
 
       <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 4 }}>
@@ -137,7 +191,11 @@ export const VoicePlayer: React.FC<VoicePlayerProps> = ({
           })}
         </div>
         <div style={{ fontSize: 11, color: isMine ? "rgba(255,255,255,0.8)" : "#a1a1aa" }}>
-          {error ? error : `${formatDuration(playing || positionMs > 0 ? positionMs : totalMs)}`}
+          {decrypting
+            ? "Decrypting…"
+            : error
+            ? error
+            : `${formatDuration(playing || positionMs > 0 ? positionMs : totalMs)}`}
         </div>
       </div>
     </div>

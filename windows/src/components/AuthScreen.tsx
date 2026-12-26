@@ -98,14 +98,10 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onSignedIn }) => {
           src="./assets/klyro_icon.png"
           alt="KLYRO logo"
           style={{
-            width: 82,
-            height: 82,
-            borderRadius: 22,
-            padding: 10,
-            background: "#FFFFFF",
+            width: 88,
+            height: 88,
             objectFit: "contain",
-            border: "1px solid rgba(255,255,255,0.22)",
-            boxShadow: "0 10px 34px rgba(56,189,248,0.26)"
+            filter: "drop-shadow(0 8px 24px rgba(56,189,248,0.28))"
           }}
         />
 

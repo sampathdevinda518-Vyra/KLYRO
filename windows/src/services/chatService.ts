@@ -10,6 +10,7 @@ import {
   increment,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
@@ -25,6 +26,7 @@ import {
   isValidUsername,
   normalizeUsername,
   timestampToMs,
+  type CallLogEntry,
   type ChatMessage,
   type Conversation,
   type DirectoryEntry,
@@ -39,6 +41,8 @@ import {
   type UserPresence,
   type UserProfile
 } from "../types";
+import type { WrappedKeyEntry } from "./mediaCrypto";
+import type { EncryptedUploadMeta } from "./mediaService";
 
 function requireUid(): string {
   const uid = requireAuth().currentUser?.uid;
@@ -91,6 +95,19 @@ function parseMessageDoc(id: string, d: Record<string, unknown>): ChatMessage {
     audioBase64: typeof d.audioBase64 === "string" ? d.audioBase64 : undefined,
     audioDurationMs: typeof d.audioDurationMs === "number" ? d.audioDurationMs : undefined,
     waveform: Array.isArray(d.waveform) ? (d.waveform as number[]) : undefined,
+    fileUrl: typeof d.fileUrl === "string" ? d.fileUrl : undefined,
+    fileName: typeof d.fileName === "string" ? d.fileName : undefined,
+    fileMime: typeof d.fileMime === "string" ? d.fileMime : undefined,
+    fileSize: typeof d.fileSize === "number" ? d.fileSize : undefined,
+    isEncrypted: Boolean(d.isEncrypted),
+    encVersion: typeof d.encVersion === "number" ? d.encVersion : undefined,
+    encMime: typeof d.encMime === "string" ? d.encMime : undefined,
+    encFileName: typeof d.encFileName === "string" ? d.encFileName : undefined,
+    encSize: typeof d.encSize === "number" ? d.encSize : undefined,
+    encKeys:
+      d.encKeys && typeof d.encKeys === "object"
+        ? (d.encKeys as Record<string, WrappedKeyEntry>)
+        : undefined,
     isDeleted: Boolean(d.isDeleted),
     editedAt: (d.editedAt as Timestamp | null) ?? null,
     reactions: parseReactions(d.reactions),
@@ -101,6 +118,16 @@ function parseMessageDoc(id: string, d: Record<string, unknown>): ChatMessage {
     readBy: Array.isArray(d.readBy) ? (d.readBy as string[]) : [],
     createdAt: (d.createdAt as Timestamp | null) ?? null
   };
+}
+
+function applyEncryptionFields(target: Record<string, unknown>, enc?: Partial<EncryptedUploadMeta>) {
+  if (!enc || !enc.isEncrypted || !enc.encKeys) return;
+  target.isEncrypted = true;
+  target.encVersion = enc.encVersion ?? 1;
+  if (enc.encMime) target.encMime = enc.encMime.slice(0, 80);
+  if (enc.encFileName) target.encFileName = enc.encFileName.slice(0, 120);
+  if (typeof enc.encSize === "number") target.encSize = Math.max(0, Math.round(enc.encSize));
+  target.encKeys = enc.encKeys;
 }
 
 function applyReplyFields(target: Record<string, unknown>, replyTo?: ReplyTarget | null) {
@@ -176,19 +203,23 @@ export async function createOrCompleteProfile(
     userPayload.email = email.trim();
   }
 
-  const batch = writeBatch(firestore);
-  batch.set(userRef, userPayload);
-  if (!existingDir.exists()) {
-    batch.set(dirRef, {
-      userId: uid,
-      username,
-      displayName,
-      avatarInitials: initials,
-      createdAt: serverTimestamp(),
-      lastSeen: serverTimestamp()
-    });
-  }
-  await batch.commit();
+  await runTransaction(firestore, async (tx) => {
+    const existingDir = await tx.get(dirRef);
+    if (existingDir.exists() && existingDir.data().userId !== uid) {
+      throw new Error(`@${username} is already taken. Choose another handle.`);
+    }
+    tx.set(userRef, userPayload);
+    if (!existingDir.exists()) {
+      tx.set(dirRef, {
+        userId: uid,
+        username,
+        displayName,
+        avatarInitials: initials,
+        createdAt: serverTimestamp(),
+        lastSeen: serverTimestamp()
+      });
+    }
+  });
 
   return {
     docId: uid,
@@ -220,41 +251,51 @@ export async function updateProfile(
   const newDirRef = doc(firestore, "directory", newUsername);
   const renamed = newUsername !== current.username;
 
-  if (renamed) {
-    const target = await getDoc(newDirRef);
-    if (target.exists() && target.data().userId !== uid) {
-      throw new Error(`@${newUsername} is already taken.`);
+  await runTransaction(firestore, async (tx) => {
+    if (renamed) {
+      const target = await tx.get(newDirRef);
+      if (target.exists() && target.data().userId !== uid) {
+        throw new Error(`@${newUsername} is already taken. Choose another handle.`);
+      }
     }
-  }
+    const oldDirSnap = await tx.get(oldDirRef);
+    const oldDevices =
+      oldDirSnap.exists() && oldDirSnap.data().e2eeDevices
+        ? (oldDirSnap.data().e2eeDevices as Record<string, string>)
+        : undefined;
+    const oldPubKey =
+      oldDirSnap.exists() && typeof oldDirSnap.data().e2eePublicKey === "string"
+        ? (oldDirSnap.data().e2eePublicKey as string)
+        : undefined;
 
-  const batch = writeBatch(firestore);
-  batch.update(userRef, {
-    username: newUsername,
-    displayName: newDisplayName,
-    avatarInitials: newInitials,
-    lastSeen: serverTimestamp()
-  });
-
-  if (renamed) {
-    batch.delete(oldDirRef);
-    batch.set(newDirRef, {
-      userId: uid,
+    tx.update(userRef, {
       username: newUsername,
       displayName: newDisplayName,
       avatarInitials: newInitials,
-      ...(current.photoUrl ? { photoUrl: current.photoUrl } : {}),
-      createdAt: serverTimestamp(),
       lastSeen: serverTimestamp()
     });
-  } else {
-    batch.update(oldDirRef, {
-      displayName: newDisplayName,
-      avatarInitials: newInitials,
-      lastSeen: serverTimestamp()
-    });
-  }
 
-  await batch.commit();
+    if (renamed) {
+      tx.delete(oldDirRef);
+      tx.set(newDirRef, {
+        userId: uid,
+        username: newUsername,
+        displayName: newDisplayName,
+        avatarInitials: newInitials,
+        ...(current.photoUrl ? { photoUrl: current.photoUrl } : {}),
+        ...(oldPubKey ? { e2eePublicKey: oldPubKey } : {}),
+        ...(oldDevices ? { e2eeDevices: oldDevices } : {}),
+        createdAt: serverTimestamp(),
+        lastSeen: serverTimestamp()
+      });
+    } else {
+      tx.update(oldDirRef, {
+        displayName: newDisplayName,
+        avatarInitials: newInitials,
+        lastSeen: serverTimestamp()
+      });
+    }
+  });
 }
 
 export async function updateProfilePhoto(current: UserProfile, dataUrl: string | null): Promise<void> {
@@ -267,8 +308,11 @@ export async function updateProfilePhoto(current: UserProfile, dataUrl: string |
   const userRef = doc(firestore, "users", uid);
   const dirRef = doc(firestore, "directory", current.username);
 
-  const q = query(collection(firestore, "conversations"), where("participantUids", "array-contains", uid));
-  const convSnap = await getDocs(q);
+  const [convSnap, frSnap, grpSnap] = await Promise.all([
+    getDocs(query(collection(firestore, "conversations"), where("participantUids", "array-contains", uid))),
+    getDocs(query(collection(firestore, "friendships"), where("uids", "array-contains", uid))).catch(() => null),
+    getDocs(query(collection(firestore, "groups"), where("memberUids", "array-contains", uid))).catch(() => null)
+  ]);
 
   const batch = writeBatch(firestore);
   batch.update(userRef, { photoUrl: value, lastSeen: serverTimestamp() });
@@ -277,7 +321,76 @@ export async function updateProfilePhoto(current: UserProfile, dataUrl: string |
     const field = convDoc.data().userA === uid ? "photoUrlA" : "photoUrlB";
     batch.update(convDoc.ref, { [field]: value, updatedAt: serverTimestamp() });
   });
+  frSnap?.docs.forEach((frDoc) => {
+    const field = frDoc.data().userA === uid ? "photoUrlA" : "photoUrlB";
+    batch.update(frDoc.ref, { [field]: value, updatedAt: serverTimestamp() });
+  });
   await batch.commit();
+
+  // Best-effort sync of member photoUrl inside group chats
+  if (grpSnap) {
+    await Promise.all(
+      grpSnap.docs.map((grpDoc) =>
+        updateDoc(grpDoc.ref, {
+          [`members.${uid}.photoUrl`]: value,
+          updatedAt: serverTimestamp()
+        }).catch(() => {})
+      )
+    );
+  }
+}
+
+export async function registerE2eeDeviceKey(
+  username: string,
+  deviceId: string,
+  publicKeySpkiB64: string
+): Promise<void> {
+  const uid = auth?.currentUser?.uid;
+  if (!uid || !db || !username || !deviceId || !publicKeySpkiB64) return;
+  try {
+    await Promise.all([
+      updateDoc(doc(db, "users", uid), {
+        e2eePublicKey: publicKeySpkiB64,
+        [`e2eeDevices.${deviceId}`]: publicKeySpkiB64
+      }).catch(() => {}),
+      updateDoc(doc(db, "directory", username), {
+        e2eePublicKey: publicKeySpkiB64,
+        [`e2eeDevices.${deviceId}`]: publicKeySpkiB64
+      }).catch(() => {})
+    ]);
+  } catch {
+    // Non-fatal if offline
+  }
+}
+
+export async function getE2eeDevicesForUids(
+  uids: string[]
+): Promise<Record<string, Record<string, string>>> {
+  const firestore = requireDb();
+  const out: Record<string, Record<string, string>> = {};
+  const unique = Array.from(new Set(uids.filter(Boolean)));
+  await Promise.all(
+    unique.map(async (targetUid) => {
+      try {
+        const snap = await getDoc(doc(firestore, "users", targetUid));
+        if (!snap.exists()) return;
+        const d = snap.data();
+        const devices: Record<string, string> = {};
+        if (d.e2eeDevices && typeof d.e2eeDevices === "object") {
+          for (const [k, v] of Object.entries(d.e2eeDevices as Record<string, unknown>)) {
+            if (typeof v === "string" && v.length > 0) devices[k] = v;
+          }
+        }
+        if (Object.keys(devices).length === 0 && typeof d.e2eePublicKey === "string" && d.e2eePublicKey) {
+          devices.primary = d.e2eePublicKey;
+        }
+        if (Object.keys(devices).length > 0) out[targetUid] = devices;
+      } catch {
+        // Skip unreadable user doc
+      }
+    })
+  );
+  return out;
 }
 
 export async function touchLastSeen(): Promise<void> {
@@ -541,7 +654,7 @@ export async function sendTextMessage(
 export async function sendImageMessage(
   conversation: Conversation,
   me: UserProfile,
-  payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string },
+  payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string } & Partial<EncryptedUploadMeta>,
   replyTo?: ReplyTarget | null
 ): Promise<void> {
   const cleanUrl =
@@ -549,7 +662,7 @@ export async function sendImageMessage(
       ? payload.imageUrl
       : undefined;
   const cleanBase64 =
-    payload.imageBase64 && payload.imageBase64.length <= 450_000 ? payload.imageBase64 : undefined;
+    payload.imageBase64 && payload.imageBase64.length <= 600_000 ? payload.imageBase64 : undefined;
   if (!cleanUrl && !cleanBase64) {
     throw new Error("Image upload failed or exceeds free-tier size limit.");
   }
@@ -558,6 +671,7 @@ export async function sendImageMessage(
   if (cleanUrl) extra.imageUrl = cleanUrl;
   if (cleanBase64) extra.imageBase64 = cleanBase64;
   if (cleanCaption) extra.text = cleanCaption;
+  applyEncryptionFields(extra, payload);
   await sendMessageInternal(
     conversation,
     me,
@@ -574,34 +688,30 @@ export async function sendVoiceMessage(
   audioBase64: string,
   durationMs: number,
   waveform: number[],
-  replyTo?: ReplyTarget | null
+  replyTo?: ReplyTarget | null,
+  encryption?: Partial<EncryptedUploadMeta>
 ): Promise<void> {
-  if (!audioBase64 || audioBase64.length > 450_000) {
+  if (!audioBase64 || audioBase64.length > 600_000) {
     throw new Error("Voice note exceeds free-tier size limit.");
   }
   const safeDuration = Math.min(180_000, Math.max(0, Math.round(durationMs)));
   const mins = Math.floor(safeDuration / 60000);
   const secs = Math.floor((safeDuration % 60000) / 1000);
   const label = `Voice note (${mins}:${String(secs).padStart(2, "0")})`;
+  const extra: Record<string, unknown> = {
+    audioBase64,
+    audioDurationMs: safeDuration,
+    waveform: waveform.slice(0, 64).map((v) => Math.min(1, Math.max(0.05, Number(v) || 0.2)))
+  };
+  applyEncryptionFields(extra, encryption);
 
-  await sendMessageInternal(
-    conversation,
-    me,
-    "VOICE",
-    label,
-    {
-      audioBase64,
-      audioDurationMs: safeDuration,
-      waveform: waveform.slice(0, 64).map((v) => Math.min(1, Math.max(0.05, Number(v) || 0.2)))
-    },
-    replyTo
-  );
+  await sendMessageInternal(conversation, me, "VOICE", label, extra, replyTo);
 }
 
 export async function sendVideoMessage(
   conversation: Conversation,
   me: UserProfile,
-  payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string },
+  payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string } & Partial<EncryptedUploadMeta>,
   replyTo?: ReplyTarget | null
 ): Promise<void> {
   const cleanUrl = payload.videoUrl.trim();
@@ -616,11 +726,42 @@ export async function sendVideoMessage(
     videoDurationMs: safeDuration
   };
   if (cleanCaption) extra.text = cleanCaption;
+  applyEncryptionFields(extra, payload);
   await sendMessageInternal(
     conversation,
     me,
     "VIDEO",
     cleanCaption ? `Video: ${cleanCaption}`.slice(0, 160) : "Video",
+    extra,
+    replyTo
+  );
+}
+
+export async function sendFileMessage(
+  conversation: Conversation,
+  me: UserProfile,
+  payload: { fileUrl: string; fileName: string; fileMime: string; fileSize: number; caption?: string } & Partial<EncryptedUploadMeta>,
+  replyTo?: ReplyTarget | null
+): Promise<void> {
+  const cleanUrl = payload.fileUrl.trim();
+  if (!cleanUrl.startsWith("https://") || cleanUrl.length > 500) {
+    throw new Error("Invalid file link.");
+  }
+  const safeName = (payload.fileName || "attachment").slice(0, 120);
+  const cleanCaption = payload.caption?.trim().slice(0, 2000) || undefined;
+  const extra: Record<string, unknown> = {
+    fileUrl: cleanUrl,
+    fileName: safeName,
+    fileMime: (payload.fileMime || "application/octet-stream").slice(0, 80),
+    fileSize: Math.max(0, Math.round(payload.fileSize))
+  };
+  if (cleanCaption) extra.text = cleanCaption;
+  applyEncryptionFields(extra, payload);
+  await sendMessageInternal(
+    conversation,
+    me,
+    "FILE",
+    `File: ${safeName}`.slice(0, 160),
     extra,
     replyTo
   );
@@ -694,6 +835,9 @@ export async function softDeleteMessage(conversationId: string, messageId: strin
     imageUrl: deleteField(),
     imageBase64: deleteField(),
     videoUrl: deleteField(),
+    fileUrl: deleteField(),
+    isEncrypted: deleteField(),
+    encKeys: deleteField(),
     audioBase64: deleteField(),
     waveform: deleteField()
   });
@@ -1030,7 +1174,7 @@ export async function sendGroupTextMessage(
 export async function sendGroupImageMessage(
   group: GroupChat,
   me: UserProfile,
-  payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string },
+  payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string } & Partial<EncryptedUploadMeta>,
   replyTo?: ReplyTarget | null
 ): Promise<void> {
   const cleanUrl =
@@ -1038,7 +1182,7 @@ export async function sendGroupImageMessage(
       ? payload.imageUrl
       : undefined;
   const cleanBase64 =
-    payload.imageBase64 && payload.imageBase64.length <= 450_000 ? payload.imageBase64 : undefined;
+    payload.imageBase64 && payload.imageBase64.length <= 600_000 ? payload.imageBase64 : undefined;
   if (!cleanUrl && !cleanBase64) {
     throw new Error("Image upload failed or exceeds free-tier size limit.");
   }
@@ -1047,6 +1191,7 @@ export async function sendGroupImageMessage(
   if (cleanUrl) extra.imageUrl = cleanUrl;
   if (cleanBase64) extra.imageBase64 = cleanBase64;
   if (cleanCaption) extra.text = cleanCaption;
+  applyEncryptionFields(extra, payload);
   await sendGroupMessageInternal(
     group,
     me,
@@ -1060,7 +1205,7 @@ export async function sendGroupImageMessage(
 export async function sendGroupVideoMessage(
   group: GroupChat,
   me: UserProfile,
-  payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string },
+  payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string } & Partial<EncryptedUploadMeta>,
   replyTo?: ReplyTarget | null
 ): Promise<void> {
   const cleanUrl = payload.videoUrl.trim();
@@ -1075,6 +1220,7 @@ export async function sendGroupVideoMessage(
     videoDurationMs: safeDuration
   };
   if (cleanCaption) extra.text = cleanCaption;
+  applyEncryptionFields(extra, payload);
   await sendGroupMessageInternal(
     group,
     me,
@@ -1091,26 +1237,52 @@ export async function sendGroupVoiceMessage(
   audioBase64: string,
   durationMs: number,
   waveform: number[],
-  replyTo?: ReplyTarget | null
+  replyTo?: ReplyTarget | null,
+  encryption?: Partial<EncryptedUploadMeta>
 ): Promise<void> {
-  if (!audioBase64 || audioBase64.length > 450_000) {
+  if (!audioBase64 || audioBase64.length > 600_000) {
     throw new Error("Voice note exceeds free-tier size limit.");
   }
   const safeDuration = Math.min(180_000, Math.max(0, Math.round(durationMs)));
   const mins = Math.floor(safeDuration / 60000);
   const secs = Math.floor((safeDuration % 60000) / 1000);
   const label = `Voice note (${mins}:${String(secs).padStart(2, "0")})`;
+  const extra: Record<string, unknown> = {
+    audioBase64,
+    audioDurationMs: safeDuration,
+    waveform: waveform.slice(0, 64).map((v) => Math.min(1, Math.max(0.05, Number(v) || 0.2)))
+  };
+  applyEncryptionFields(extra, encryption);
 
+  await sendGroupMessageInternal(group, me, "VOICE", label, extra, replyTo);
+}
+
+export async function sendGroupFileMessage(
+  group: GroupChat,
+  me: UserProfile,
+  payload: { fileUrl: string; fileName: string; fileMime: string; fileSize: number; caption?: string } & Partial<EncryptedUploadMeta>,
+  replyTo?: ReplyTarget | null
+): Promise<void> {
+  const cleanUrl = payload.fileUrl.trim();
+  if (!cleanUrl.startsWith("https://") || cleanUrl.length > 500) {
+    throw new Error("Invalid file link.");
+  }
+  const safeName = (payload.fileName || "attachment").slice(0, 120);
+  const cleanCaption = payload.caption?.trim().slice(0, 2000) || undefined;
+  const extra: Record<string, unknown> = {
+    fileUrl: cleanUrl,
+    fileName: safeName,
+    fileMime: (payload.fileMime || "application/octet-stream").slice(0, 80),
+    fileSize: Math.max(0, Math.round(payload.fileSize))
+  };
+  if (cleanCaption) extra.text = cleanCaption;
+  applyEncryptionFields(extra, payload);
   await sendGroupMessageInternal(
     group,
     me,
-    "VOICE",
-    label,
-    {
-      audioBase64,
-      audioDurationMs: safeDuration,
-      waveform: waveform.slice(0, 64).map((v) => Math.min(1, Math.max(0.05, Number(v) || 0.2)))
-    },
+    "FILE",
+    `File: ${safeName}`.slice(0, 160),
+    extra,
     replyTo
   );
 }
@@ -1151,6 +1323,9 @@ export async function softDeleteGroupMessage(groupId: string, messageId: string)
     imageUrl: deleteField(),
     imageBase64: deleteField(),
     videoUrl: deleteField(),
+    fileUrl: deleteField(),
+    isEncrypted: deleteField(),
+    encKeys: deleteField(),
     audioBase64: deleteField(),
     waveform: deleteField()
   });
@@ -1425,5 +1600,49 @@ export async function purgeMyExpiredStories(): Promise<void> {
     await batch.commit();
   } catch {
     // Best-effort cleanup; ignore when offline
+  }
+}
+
+// ======================= Call Logs (per-user history synced with Android) =======================
+
+export function observeCallLogs(
+  uid: string,
+  onData: (logs: CallLogEntry[]) => void
+): Unsubscribe {
+  const q = collection(requireDb(), "users", uid, "callLogs");
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: CallLogEntry[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            conversationId: String(d.conversationId || ""),
+            peerUid: String(d.peerUid || ""),
+            peerName: String(d.peerName || "User"),
+            peerUsername: String(d.peerUsername || ""),
+            peerInitials: String(d.peerInitials || "KL"),
+            peerPhotoUrl: typeof d.peerPhotoUrl === "string" ? d.peerPhotoUrl : undefined,
+            direction: d.direction === "OUTGOING" ? "OUTGOING" : "INCOMING",
+            outcome: (d.outcome || "ENDED") as CallLogEntry["outcome"],
+            durationMs: typeof d.durationMs === "number" ? d.durationMs : 0,
+            createdAt: (d.createdAt as Timestamp | null) ?? null
+          };
+        })
+        .sort((a, b) => timestampToMs(b.createdAt) - timestampToMs(a.createdAt));
+      onData(list);
+    },
+    () => onData([])
+  );
+}
+
+export async function deleteCallLog(logId: string): Promise<void> {
+  const uid = auth?.currentUser?.uid;
+  if (!uid || !db || !logId) return;
+  try {
+    await deleteDoc(doc(db, "users", uid, "callLogs", logId));
+  } catch {
+    // Ignore offline
   }
 }
