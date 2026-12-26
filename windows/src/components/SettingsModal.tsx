@@ -12,12 +12,20 @@ import {
   RefreshCw,
   Shield,
   Trash2,
+  Volume2,
   X
 } from "lucide-react";
 import { Avatar } from "./Avatar";
 import { auth } from "../firebase";
 import { compressAvatarDataUrl } from "../services/mediaService";
 import { desktopBridge } from "../services/desktopBridge";
+import {
+  getSoundPrefs,
+  playMessageChime,
+  previewCallRingtone,
+  setSoundPrefs,
+  type SoundPrefs
+} from "../services/soundService";
 import {
   isValidUsername,
   normalizeUsername,
@@ -89,6 +97,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [pinInput, setPinInput] = useState("");
   const [showRules, setShowRules] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
+  const [soundPrefs, setSoundPrefsState] = useState<SoundPrefs>(() => getSoundPrefs());
   const [updateState, setUpdateState] = useState<UpdateStatusPayload>({
     status: "idle",
     currentVersion: "1.0.0"
@@ -331,6 +340,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className={`switch ${settings.startWithWindows ? "on" : ""}`}
               onClick={() => onUpdateSettings({ startWithWindows: !settings.startWithWindows })}
               aria-label="Toggle start with Windows"
+            />
+          </div>
+        </div>
+
+        {/* Sounds & Ringtones */}
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13.5, fontWeight: 600 }}>
+            <Volume2 size={15} color="#FCA5A5" />
+            Sounds &amp; Ringtones
+          </div>
+          <div className="toggle-row">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13.5 }}>Message Tone</div>
+              <div style={{ fontSize: 12, color: "#A1A1AA" }}>Play KLYRO chime on new messages</div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ height: 30, padding: "0 10px", fontSize: 12 }}
+              onClick={() => playMessageChime(true)}
+            >
+              Play
+            </button>
+            <button
+              type="button"
+              className={`switch ${soundPrefs.messageSoundEnabled ? "on" : ""}`}
+              onClick={() =>
+                setSoundPrefsState(
+                  setSoundPrefs({ messageSoundEnabled: !soundPrefs.messageSoundEnabled })
+                )
+              }
+              aria-label="Toggle message tone"
+            />
+          </div>
+          <div className="toggle-row">
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 13.5 }}>Call Ringtone</div>
+              <div style={{ fontSize: 12, color: "#A1A1AA" }}>Ring on incoming voice calls</div>
+            </div>
+            <button
+              type="button"
+              className="btn btn-outline"
+              style={{ height: 30, padding: "0 10px", fontSize: 12 }}
+              onClick={() => previewCallRingtone()}
+            >
+              Play
+            </button>
+            <button
+              type="button"
+              className={`switch ${soundPrefs.callRingtoneEnabled ? "on" : ""}`}
+              onClick={() =>
+                setSoundPrefsState(
+                  setSoundPrefs({ callRingtoneEnabled: !soundPrefs.callRingtoneEnabled })
+                )
+              }
+              aria-label="Toggle call ringtone"
             />
           </div>
         </div>

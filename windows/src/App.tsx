@@ -3,35 +3,57 @@ import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { auth } from "./firebase";
 import {
   acceptFriendRequest,
+  addGroupMember,
   clearConversationUnread,
+  clearGroupUnread,
+  createGroup,
   createOrCompleteProfile,
   createStory,
-  deleteMessage,
+  deleteGroup,
   deleteStory,
+  editGroupMessage,
+  editMessage,
   friendlyFirestoreMessage,
+  leaveGroup,
   lookupByUsername,
+  markGroupMessagesRead,
   markMessagesRead,
   markStoryViewed,
   observeActiveStories,
   observeConversations,
   observeFriendships,
+  observeGroupMessages,
+  observeGroups,
   observeMessages,
   observeMyProfile,
   observePresence,
   purgeMyExpiredStories,
   removeFriendship,
+  removeGroupMember,
   sendFriendRequest,
+  sendGroupImageMessage,
+  sendGroupTextMessage,
+  sendGroupVideoMessage,
+  sendGroupVoiceMessage,
   sendImageMessage,
   sendTextMessage,
   sendVideoMessage,
   sendVoiceMessage,
+  setConversationTyping,
+  setGroupTyping,
   setPresence,
+  softDeleteGroupMessage,
+  softDeleteMessage,
   startOrOpenConversation,
+  toggleGroupReaction,
+  toggleMessageReaction,
   touchLastSeen,
+  updateGroupInfo,
   updateProfile,
   updateProfilePhoto
 } from "./services/chatService";
 import { desktopBridge } from "./services/desktopBridge";
+import { playMessageChime } from "./services/soundService";
 import {
   DesktopVoiceCallController,
   IDLE_CALL_STATE,
@@ -43,6 +65,7 @@ import { ChatWorkspace } from "./components/ChatWorkspace";
 import { SettingsModal } from "./components/SettingsModal";
 import { ProfileModal } from "./components/ProfileModal";
 import { FriendsModal } from "./components/FriendsModal";
+import { CreateGroupModal, GroupInfoModal } from "./components/GroupsModal";
 import { CreateStoryModal, StoryViewerModal } from "./components/StoriesUI";
 import { PinLockScreen } from "./components/PinLockScreen";
 import { VoiceCallOverlay } from "./components/VoiceCallOverlay";
@@ -54,6 +77,7 @@ import {
   type Conversation,
   type DirectoryEntry,
   type Friendship,
+  type GroupChat,
   type PublicDesktopSettings,
   type StoryGroup,
   type UserPresence,
@@ -77,9 +101,13 @@ export const App: React.FC = () => {
   const [profile, setProfile] = useState<UserProfile | null | undefined>(undefined);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [groups, setGroups] = useState<GroupChat[]>([]);
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [showFriends, setShowFriends] = useState(false);
-  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [showGroupInfo, setShowGroupInfo] = useState(false);
+  const [activeThreadKind, setActiveThreadKind] = useState<"DM" | "GROUP" | null>(null);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [presenceMap, setPresenceMap] = useState<Record<string, UserPresence>>({});
   const [nowMs, setNowMs] = useState(Date.now());
@@ -101,12 +129,29 @@ export const App: React.FC = () => {
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const callControllerRef = useRef<DesktopVoiceCallController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const activeConvRef = useRef<string | null>(null);
+  const activeThreadRef = useRef<{ kind: "DM" | "GROUP" | null; id: string | null }>({
+    kind: null,
+    id: null
+  });
   const seededConvsRef = useRef(false);
+  const seededGroupsRef = useRef(false);
   const lastConvTimeRef = useRef<Record<string, number>>({});
+  const lastGroupTimeRef = useRef<Record<string, number>>({});
   const messageCacheRef = useRef<Record<string, ChatMessage[]>>({});
 
-  activeConvRef.current = activeConvId;
+  activeThreadRef.current = { kind: activeThreadKind, id: activeThreadId };
+
+  const selectDM = (convId: string) => {
+    setActiveThreadKind("DM");
+    setActiveThreadId(convId);
+    setShowGroupInfo(false);
+  };
+
+  const selectGroup = (groupId: string) => {
+    setActiveThreadKind("GROUP");
+    setActiveThreadId(groupId);
+    setShowGroupInfo(false);
+  };
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -135,23 +180,29 @@ export const App: React.FC = () => {
       if (!u) {
         setProfile(undefined);
         setConversations([]);
+        setGroups([]);
         setFriendships([]);
         setShowFriends(false);
-        setActiveConvId(null);
+        setShowCreateGroup(false);
+        setShowGroupInfo(false);
+        setActiveThreadKind(null);
+        setActiveThreadId(null);
         setMessages([]);
         setStoryGroups([]);
         setActiveStoryAuthorId(null);
         setViewedProfile(null);
         seededConvsRef.current = false;
+        seededGroupsRef.current = false;
         lastConvTimeRef.current = {};
+        lastGroupTimeRef.current = {};
         messageCacheRef.current = {};
       }
     });
   }, []);
 
-  // Clock tick for online -> last seen transition
+  // Clock tick for crisp online -> last seen & typing expiration
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 25_000);
+    const id = window.setInterval(() => setNowMs(Date.now()), 5_000);
     return () => clearInterval(id);
   }, []);
 
@@ -164,7 +215,10 @@ export const App: React.FC = () => {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    const unsubOpen = desktopBridge.onOpenConversation((convId) => setActiveConvId(convId));
+    const unsubOpen = desktopBridge.onOpenConversation((threadId) => {
+      if (threadId.startsWith("grp_")) selectGroup(threadId);
+      else selectDM(threadId);
+    });
     const unsubSearch = desktopBridge.onFocusSearch(() => searchInputRef.current?.focus());
     const unsubShutdown = desktopBridge.onBeforeShutdown(async () => {
       await setPresence(false);
@@ -189,26 +243,44 @@ export const App: React.FC = () => {
     );
   }, [authUser?.uid]);
 
-  // Real-time presence heartbeat while signed in & profile exists
+  // FIXED PC Online Presence: keep broadcasting online every 25s while KLYRO is open
+  // (even when minimized to tray or unfocused), and immediately refresh on focus/visibility/network.
   useEffect(() => {
     if (!authUser || !profile) return;
-    touchLastSeen();
-    setPresence(true);
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") setPresence(true);
-    }, 35_000);
-
-    const onUnload = () => {
-      setPresence(false);
+    const pingOnline = () => {
+      setPresence(true).catch(() => {});
     };
+
+    touchLastSeen();
+    pingOnline();
+
+    const heartbeatId = window.setInterval(pingOnline, 25_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") pingOnline();
+    };
+    const onFocus = () => pingOnline();
+    const onNetworkOnline = () => pingOnline();
+    const onUnload = () => {
+      setPresence(false).catch(() => {});
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onNetworkOnline);
     window.addEventListener("beforeunload", onUnload);
+    window.addEventListener("pagehide", onUnload);
+
     return () => {
-      clearInterval(id);
+      clearInterval(heartbeatId);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onNetworkOnline);
       window.removeEventListener("beforeunload", onUnload);
+      window.removeEventListener("pagehide", onUnload);
     };
   }, [authUser?.uid, profile?.userId]);
 
-  // Conversations listener + native desktop notifications for incoming messages
+  // Conversations listener + desktop notifications + KLYRO chime
   useEffect(() => {
     if (!authUser || !profile) return;
     seededConvsRef.current = false;
@@ -232,18 +304,21 @@ export const App: React.FC = () => {
               c.lastMessageSenderId &&
               c.lastMessageSenderId !== authUser.uid &&
               c.lastMessageType !== "NONE";
+            if (!isIncoming) return;
+
             const windowHidden = document.visibilityState !== "visible" || !document.hasFocus();
-            if (
-              isIncoming &&
-              settings.notificationsEnabled &&
-              (windowHidden || activeConvRef.current !== c.id)
-            ) {
-              const peer = peerOf(c, authUser.uid);
-              desktopBridge.showNotification({
-                conversationId: c.id,
-                title: peer.displayName || `@${peer.username}`,
-                body: c.lastMessagePreview || "New message"
-              });
+            const isOpenHere =
+              activeThreadRef.current.kind === "DM" && activeThreadRef.current.id === c.id;
+            if (windowHidden || !isOpenHere) {
+              playMessageChime();
+              if (settings.notificationsEnabled) {
+                const peer = peerOf(c, authUser.uid);
+                desktopBridge.showNotification({
+                  conversationId: c.id,
+                  title: peer.displayName || `@${peer.username}`,
+                  body: c.lastMessagePreview || "New message"
+                });
+              }
             }
           });
         }
@@ -253,7 +328,54 @@ export const App: React.FC = () => {
     );
   }, [authUser?.uid, profile?.userId, settings.notificationsEnabled]);
 
-  // Friendships listener (mutual friends + incoming/outgoing requests)
+  // Groups listener + desktop notifications + KLYRO chime
+  useEffect(() => {
+    if (!authUser || !profile) return;
+    seededGroupsRef.current = false;
+    lastGroupTimeRef.current = {};
+
+    return observeGroups(
+      authUser.uid,
+      (list) => {
+        if (!seededGroupsRef.current) {
+          list.forEach((g) => {
+            lastGroupTimeRef.current[g.id] = timestampToMs(g.lastMessageAt);
+          });
+          seededGroupsRef.current = true;
+        } else {
+          list.forEach((g) => {
+            const msgMs = timestampToMs(g.lastMessageAt);
+            const prevMs = lastGroupTimeRef.current[g.id] || 0;
+            lastGroupTimeRef.current[g.id] = Math.max(prevMs, msgMs);
+            const isIncoming =
+              msgMs > prevMs &&
+              g.lastMessageSenderId &&
+              g.lastMessageSenderId !== authUser.uid &&
+              g.lastMessageType !== "NONE";
+            if (!isIncoming) return;
+
+            const windowHidden = document.visibilityState !== "visible" || !document.hasFocus();
+            const isOpenHere =
+              activeThreadRef.current.kind === "GROUP" && activeThreadRef.current.id === g.id;
+            if (windowHidden || !isOpenHere) {
+              playMessageChime();
+              if (settings.notificationsEnabled) {
+                desktopBridge.showNotification({
+                  conversationId: g.id,
+                  title: `${g.name} · ${g.lastMessageSenderName || "Member"}`,
+                  body: g.lastMessagePreview || "New group message"
+                });
+              }
+            }
+          });
+        }
+        setGroups(list);
+      },
+      (msg) => showToast(msg)
+    );
+  }, [authUser?.uid, profile?.userId, settings.notificationsEnabled]);
+
+  // Friendships listener
   useEffect(() => {
     if (!authUser || !profile) {
       setFriendships([]);
@@ -262,15 +384,20 @@ export const App: React.FC = () => {
     return observeFriendships(authUser.uid, (list) => setFriendships(list));
   }, [authUser?.uid, profile?.userId]);
 
-  // Peer presence listeners (conversations + mutual friends)
+  // Peer presence listeners (DMs + friends + group members)
   useEffect(() => {
     if (!authUser) return;
     const peerUids = Array.from(
-      new Set([
-        ...conversations.map((c) => peerOf(c, authUser.uid).uid),
-        ...friendships.filter((f) => f.status === "ACCEPTED").map((f) => friendshipPeer(f, authUser.uid).uid)
-      ].filter(Boolean))
-    ).slice(0, 25);
+      new Set(
+        [
+          ...conversations.map((c) => peerOf(c, authUser.uid).uid),
+          ...friendships
+            .filter((f) => f.status === "ACCEPTED")
+            .map((f) => friendshipPeer(f, authUser.uid).uid),
+          ...groups.flatMap((g) => g.memberUids.filter((u) => u !== authUser.uid))
+        ].filter(Boolean)
+      )
+    ).slice(0, 35);
 
     const unsubs = peerUids.map((uid) =>
       observePresence(uid, (p) => {
@@ -288,32 +415,48 @@ export const App: React.FC = () => {
   }, [
     authUser?.uid,
     conversations.map((c) => c.id).join(","),
-    friendships.map((f) => `${f.id}:${f.status}`).join(",")
+    friendships.map((f) => `${f.id}:${f.status}`).join(","),
+    groups.map((g) => `${g.id}:${g.memberUids.length}`).join(",")
   ]);
 
-  // Active conversation messages listener + instant cache + unread/notification auto-clear
+  // Active thread messages listener + instant cache + unread/notification auto-clear
   useEffect(() => {
-    if (!authUser || !activeConvId) {
+    if (!authUser || !activeThreadKind || !activeThreadId) {
       setMessages([]);
       return;
     }
-    const cached = messageCacheRef.current[activeConvId];
+    const cacheKey = `${activeThreadKind}:${activeThreadId}`;
+    const cached = messageCacheRef.current[cacheKey];
     setMessages(cached ?? []);
-    desktopBridge.dismissNotification(activeConvId).catch(() => {});
-    clearConversationUnread(activeConvId).catch(() => {});
+    desktopBridge.dismissNotification(activeThreadId).catch(() => {});
 
-    return observeMessages(
-      activeConvId,
-      authUser.uid,
+    if (activeThreadKind === "DM") {
+      clearConversationUnread(activeThreadId).catch(() => {});
+      return observeMessages(
+        activeThreadId,
+        authUser.uid,
+        (list) => {
+          messageCacheRef.current[cacheKey] = list;
+          setMessages(list);
+          desktopBridge.dismissNotification(activeThreadId).catch(() => {});
+          markMessagesRead(activeThreadId, list).catch(() => {});
+        },
+        (msg) => showToast(msg)
+      );
+    }
+
+    clearGroupUnread(activeThreadId).catch(() => {});
+    return observeGroupMessages(
+      activeThreadId,
       (list) => {
-        messageCacheRef.current[activeConvId] = list;
+        messageCacheRef.current[cacheKey] = list;
         setMessages(list);
-        desktopBridge.dismissNotification(activeConvId).catch(() => {});
-        markMessagesRead(activeConvId, list).catch(() => {});
+        desktopBridge.dismissNotification(activeThreadId).catch(() => {});
+        markGroupMessagesRead(activeThreadId, list).catch(() => {});
       },
       (msg) => showToast(msg)
     );
-  }, [authUser?.uid, activeConvId]);
+  }, [authUser?.uid, activeThreadKind, activeThreadId]);
 
   // Active 24h stories listener strictly for self + mutual friends
   const mutualFriendUidsKey = authUser
@@ -335,12 +478,12 @@ export const App: React.FC = () => {
     return observeActiveStories(
       authUser.uid,
       mutualUids,
-      (groups) => setStoryGroups(groups),
+      (grps) => setStoryGroups(grps),
       (msg) => showToast(msg)
     );
   }, [authUser?.uid, profile?.userId, mutualFriendUidsKey]);
 
-  // Audio-only WebRTC voice call controller & incoming call listener
+  // Audio-only WebRTC voice call controller
   useEffect(() => {
     if (!authUser || !profile) {
       callControllerRef.current?.dispose();
@@ -372,7 +515,14 @@ export const App: React.FC = () => {
     };
   }, [authUser?.uid, profile?.userId, settings.notificationsEnabled]);
 
-  const activeConv = conversations.find((c) => c.id === activeConvId) || null;
+  const activeConv =
+    activeThreadKind === "DM" && activeThreadId
+      ? conversations.find((c) => c.id === activeThreadId) || null
+      : null;
+  const activeGroup =
+    activeThreadKind === "GROUP" && activeThreadId
+      ? groups.find((g) => g.id === activeThreadId) || null
+      : null;
   const activeStoryGroup = activeStoryAuthorId
     ? storyGroups.find((g) => g.authorId === activeStoryAuthorId) || null
     : null;
@@ -462,8 +612,10 @@ export const App: React.FC = () => {
             profile={profile}
             visualMode={settings.visualMode}
             conversations={conversations}
+            groups={groups}
             storyGroups={storyGroups}
-            activeConversationId={activeConvId}
+            activeThreadKind={activeThreadKind}
+            activeThreadId={activeThreadId}
             messages={messages}
             presenceMap={presenceMap}
             nowMs={nowMs}
@@ -479,39 +631,60 @@ export const App: React.FC = () => {
             onStartChat={async (peer) => {
               try {
                 const convId = await startOrOpenConversation(profile, peer);
-                setActiveConvId(convId);
+                selectDM(convId);
               } catch (err) {
                 showToast(friendlyFirestoreMessage(err, "conversations"));
               }
             }}
-            onSelectConversation={setActiveConvId}
+            onSelectConversation={selectDM}
+            onSelectGroup={selectGroup}
+            onOpenCreateGroup={() => setShowCreateGroup(true)}
+            onOpenGroupInfo={() => {
+              if (activeGroup) setShowGroupInfo(true);
+            }}
             onOpenSettings={() => setShowSettings(true)}
             onViewProfile={(target) => setViewedProfile(target)}
             onAddStory={() => setShowCreateStory(true)}
             onOpenStoryGroup={(group) => setActiveStoryAuthorId(group.authorId)}
-            onSendText={async (text) => {
-              if (!activeConv) return;
-              await sendTextMessage(activeConv, profile, text);
+            onSendText={async (text, replyTo) => {
+              if (activeConv) await sendTextMessage(activeConv, profile, text, replyTo);
+              else if (activeGroup) await sendGroupTextMessage(activeGroup, profile, text, replyTo);
             }}
-            onSendImage={async (payload) => {
-              if (!activeConv) return;
-              await sendImageMessage(activeConv, profile, payload);
+            onSendImage={async (payload, replyTo) => {
+              if (activeConv) await sendImageMessage(activeConv, profile, payload, replyTo);
+              else if (activeGroup) await sendGroupImageMessage(activeGroup, profile, payload, replyTo);
             }}
-            onSendVideo={async (payload) => {
-              if (!activeConv) return;
-              await sendVideoMessage(activeConv, profile, payload);
+            onSendVideo={async (payload, replyTo) => {
+              if (activeConv) await sendVideoMessage(activeConv, profile, payload, replyTo);
+              else if (activeGroup) await sendGroupVideoMessage(activeGroup, profile, payload, replyTo);
             }}
-            onSendVoice={async (b64, dur, wf) => {
-              if (!activeConv) return;
-              await sendVoiceMessage(activeConv, profile, b64, dur, wf);
+            onSendVoice={async (b64, dur, wf, replyTo) => {
+              if (activeConv) await sendVoiceMessage(activeConv, profile, b64, dur, wf, replyTo);
+              else if (activeGroup) await sendGroupVoiceMessage(activeGroup, profile, b64, dur, wf, replyTo);
+            }}
+            onToggleReaction={async (msg, emoji) => {
+              try {
+                if (activeConv) await toggleMessageReaction(activeConv.id, msg, emoji);
+                else if (activeGroup) await toggleGroupReaction(activeGroup.id, msg, emoji);
+              } catch (err) {
+                showToast(friendlyFirestoreMessage(err, "reactions"));
+              }
+            }}
+            onEditMessage={async (msgId, newText) => {
+              if (activeConv) await editMessage(activeConv.id, msgId, newText);
+              else if (activeGroup) await editGroupMessage(activeGroup.id, msgId, newText);
             }}
             onDeleteMessage={async (msgId) => {
-              if (!activeConvId) return;
               try {
-                await deleteMessage(activeConvId, msgId);
+                if (activeConv) await softDeleteMessage(activeConv.id, msgId);
+                else if (activeGroup) await softDeleteGroupMessage(activeGroup.id, msgId);
               } catch (err) {
-                showToast(friendlyFirestoreMessage(err, `conversations/${activeConvId}/messages`));
+                showToast(friendlyFirestoreMessage(err, "messages"));
               }
+            }}
+            onSetTyping={(isTyping) => {
+              if (activeConv) setConversationTyping(activeConv.id, isTyping);
+              else if (activeGroup) setGroupTyping(activeGroup.id, isTyping);
             }}
             onStartVoiceCall={(conv) => {
               callControllerRef.current?.startOutgoingCall(profile, conv);
@@ -520,6 +693,55 @@ export const App: React.FC = () => {
             onNotify={showToast}
             onSignOut={handleSignOut}
           />
+
+          {showCreateGroup && (
+            <CreateGroupModal
+              me={profile}
+              friendships={friendships}
+              onLookupUsername={lookupByUsername}
+              onCreate={async (name, members, photoUrl) => {
+                const gid = await createGroup(profile, name, members, photoUrl);
+                selectGroup(gid);
+                showToast(`Group "${name}" created!`);
+              }}
+              onClose={() => setShowCreateGroup(false)}
+            />
+          )}
+
+          {showGroupInfo && activeGroup && (
+            <GroupInfoModal
+              group={activeGroup}
+              me={profile}
+              presenceMap={presenceMap}
+              nowMs={nowMs}
+              onLookupUsername={lookupByUsername}
+              onRename={async (name, photoUrl) => {
+                await updateGroupInfo(activeGroup.id, name, photoUrl);
+                showToast("Group updated.");
+              }}
+              onAddMember={async (entry) => {
+                await addGroupMember(activeGroup, entry);
+                showToast(`Added @${entry.username} to ${activeGroup.name}.`);
+              }}
+              onRemoveMember={async (targetUid) => {
+                await removeGroupMember(activeGroup, targetUid);
+                showToast("Member removed.");
+              }}
+              onLeave={async () => {
+                await leaveGroup(activeGroup);
+                setActiveThreadKind(null);
+                setActiveThreadId(null);
+                showToast("Left group.");
+              }}
+              onDelete={async () => {
+                await deleteGroup(activeGroup.id);
+                setActiveThreadKind(null);
+                setActiveThreadId(null);
+                showToast("Group deleted.");
+              }}
+              onClose={() => setShowGroupInfo(false)}
+            />
+          )}
 
           {showSettings && (
             <SettingsModal
@@ -607,14 +829,19 @@ export const App: React.FC = () => {
             <ProfileModal
               profile={
                 viewedProfile.isMe
-                  ? { ...viewedProfile, email: viewedProfile.email || profile.email || authUser.email || undefined }
+                  ? {
+                      ...viewedProfile,
+                      email: viewedProfile.email || profile.email || authUser.email || undefined
+                    }
                   : viewedProfile
               }
               presence={presenceMap[viewedProfile.userId]}
               nowMs={nowMs}
               mutualFriendsCount={friendships.filter((f) => f.status === "ACCEPTED").length}
               pendingFriendRequestsCount={
-                friendships.filter((f) => f.status === "PENDING" && f.recipientId === profile.userId).length
+                friendships.filter(
+                  (f) => f.status === "PENDING" && f.recipientId === profile.userId
+                ).length
               }
               onOpenFriends={() => setShowFriends(true)}
               onMessage={
@@ -629,7 +856,7 @@ export const App: React.FC = () => {
                           avatarInitials: viewedProfile.avatarInitials,
                           photoUrl: viewedProfile.photoUrl
                         });
-                        setActiveConvId(convId);
+                        selectDM(convId);
                       } catch (err) {
                         showToast(friendlyFirestoreMessage(err, "conversations"));
                       }
@@ -674,7 +901,7 @@ export const App: React.FC = () => {
               onMessageFriend={async (peer) => {
                 try {
                   const convId = await startOrOpenConversation(profile, peer);
-                  setActiveConvId(convId);
+                  selectDM(convId);
                 } catch (err) {
                   showToast(friendlyFirestoreMessage(err, "conversations"));
                 }

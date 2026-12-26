@@ -29,7 +29,10 @@ import {
   type Conversation,
   type DirectoryEntry,
   type Friendship,
+  type GroupChat,
+  type GroupMember,
   type MessageType,
+  type ReplyTarget,
   type Story,
   type StoryGroup,
   type StoryMediaType,
@@ -56,6 +59,58 @@ export function friendlyFirestoreMessage(err: unknown, path?: string): string {
   return message;
 }
 
+function parseReactions(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "string" && v.trim()) out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseTypingAt(raw: unknown): Record<string, Timestamp | null> | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  return raw as Record<string, Timestamp | null>;
+}
+
+function parseMessageDoc(id: string, d: Record<string, unknown>): ChatMessage {
+  return {
+    id,
+    senderId: String(d.senderId || ""),
+    senderUsername: String(d.senderUsername || ""),
+    senderDisplayName: typeof d.senderDisplayName === "string" ? d.senderDisplayName : undefined,
+    participantUids: Array.isArray(d.participantUids) ? (d.participantUids as string[]) : [],
+    type: (d.type || "TEXT") as MessageType,
+    text: typeof d.text === "string" ? d.text : undefined,
+    imageUrl: typeof d.imageUrl === "string" ? d.imageUrl : undefined,
+    imageBase64: typeof d.imageBase64 === "string" ? d.imageBase64 : undefined,
+    imageMime: typeof d.imageMime === "string" ? d.imageMime : undefined,
+    videoUrl: typeof d.videoUrl === "string" ? d.videoUrl : undefined,
+    videoMime: typeof d.videoMime === "string" ? d.videoMime : undefined,
+    videoDurationMs: typeof d.videoDurationMs === "number" ? d.videoDurationMs : undefined,
+    audioBase64: typeof d.audioBase64 === "string" ? d.audioBase64 : undefined,
+    audioDurationMs: typeof d.audioDurationMs === "number" ? d.audioDurationMs : undefined,
+    waveform: Array.isArray(d.waveform) ? (d.waveform as number[]) : undefined,
+    isDeleted: Boolean(d.isDeleted),
+    editedAt: (d.editedAt as Timestamp | null) ?? null,
+    reactions: parseReactions(d.reactions),
+    replyToId: typeof d.replyToId === "string" ? d.replyToId : undefined,
+    replyToSenderName: typeof d.replyToSenderName === "string" ? d.replyToSenderName : undefined,
+    replyToPreview: typeof d.replyToPreview === "string" ? d.replyToPreview : undefined,
+    replyToType: typeof d.replyToType === "string" ? (d.replyToType as MessageType) : undefined,
+    readBy: Array.isArray(d.readBy) ? (d.readBy as string[]) : [],
+    createdAt: (d.createdAt as Timestamp | null) ?? null
+  };
+}
+
+function applyReplyFields(target: Record<string, unknown>, replyTo?: ReplyTarget | null) {
+  if (!replyTo || !replyTo.messageId) return;
+  target.replyToId = replyTo.messageId.slice(0, 160);
+  target.replyToSenderName = (replyTo.senderName || "User").slice(0, 50);
+  target.replyToPreview = (replyTo.preview || "Message").slice(0, 160);
+  target.replyToType = replyTo.type === "NONE" ? "TEXT" : replyTo.type;
+}
+
 export function observeMyProfile(
   uid: string,
   onData: (profile: UserProfile | null) => void,
@@ -77,7 +132,7 @@ export function observeMyProfile(
         displayName: String(d.displayName || ""),
         email: typeof d.email === "string" ? d.email : undefined,
         photoUrl: typeof d.photoUrl === "string" ? d.photoUrl : undefined,
-        avatarInitials: String(d.avatarInitials || "WZ"),
+        avatarInitials: String(d.avatarInitials || "KL"),
         createdAt: d.createdAt ?? null,
         lastSeen: d.lastSeen ?? null
       });
@@ -235,17 +290,19 @@ export async function touchLastSeen(): Promise<void> {
   }
 }
 
-export async function setPresence(isOnline: boolean): Promise<void> {
+export async function setPresence(isOnline: boolean): Promise<boolean> {
   const uid = auth?.currentUser?.uid;
-  if (!uid || !db) return;
+  if (!uid || !db) return false;
   try {
     await setDoc(doc(db, "presence", uid), {
       userId: uid,
       isOnline,
       lastSeen: serverTimestamp()
     });
-  } catch {
-    // Safe fallback if temporarily offline
+    return true;
+  } catch (err) {
+    console.warn("Presence update failed:", err);
+    return false;
   }
 }
 
@@ -288,11 +345,13 @@ export async function lookupByUsername(rawUsername: string): Promise<DirectoryEn
     username: String(d.username || normalized),
     displayName: String(d.displayName || normalized),
     photoUrl: typeof d.photoUrl === "string" ? d.photoUrl : undefined,
-    avatarInitials: String(d.avatarInitials || "WZ"),
+    avatarInitials: String(d.avatarInitials || "KL"),
     createdAt: d.createdAt ?? null,
     lastSeen: d.lastSeen ?? null
   };
 }
+
+// ======================= 1-on-1 Conversations =======================
 
 export function observeConversations(
   uid: string,
@@ -328,6 +387,7 @@ export function observeConversations(
               d.unreadCounts && typeof d.unreadCounts === "object"
                 ? (d.unreadCounts as Record<string, number>)
                 : undefined,
+            typingAt: parseTypingAt(d.typingAt),
             createdAt: d.createdAt ?? null,
             updatedAt: d.updatedAt ?? null
           };
@@ -391,33 +451,28 @@ export function observeMessages(
     q,
     (snap) => {
       const list: ChatMessage[] = snap.docs
-        .map((docSnap) => {
-          const d = docSnap.data();
-          return {
-            id: docSnap.id,
-            senderId: String(d.senderId || ""),
-            senderUsername: String(d.senderUsername || ""),
-            participantUids: Array.isArray(d.participantUids) ? d.participantUids : [],
-            type: (d.type || "TEXT") as MessageType,
-            text: typeof d.text === "string" ? d.text : undefined,
-            imageUrl: typeof d.imageUrl === "string" ? d.imageUrl : undefined,
-            imageBase64: typeof d.imageBase64 === "string" ? d.imageBase64 : undefined,
-            imageMime: typeof d.imageMime === "string" ? d.imageMime : undefined,
-            videoUrl: typeof d.videoUrl === "string" ? d.videoUrl : undefined,
-            videoMime: typeof d.videoMime === "string" ? d.videoMime : undefined,
-            videoDurationMs: typeof d.videoDurationMs === "number" ? d.videoDurationMs : undefined,
-            audioBase64: typeof d.audioBase64 === "string" ? d.audioBase64 : undefined,
-            audioDurationMs: typeof d.audioDurationMs === "number" ? d.audioDurationMs : undefined,
-            waveform: Array.isArray(d.waveform) ? d.waveform : undefined,
-            readBy: Array.isArray(d.readBy) ? d.readBy : [],
-            createdAt: d.createdAt ?? null
-          };
-        })
-        .sort((a, b) => (timestampToMs(a.createdAt) || Number.MAX_SAFE_INTEGER) - (timestampToMs(b.createdAt) || Number.MAX_SAFE_INTEGER));
+        .map((docSnap) => parseMessageDoc(docSnap.id, docSnap.data()))
+        .sort(
+          (a, b) =>
+            (timestampToMs(a.createdAt) || Number.MAX_SAFE_INTEGER) -
+            (timestampToMs(b.createdAt) || Number.MAX_SAFE_INTEGER)
+        );
       onData(list);
     },
     (err) => onError(friendlyFirestoreMessage(err, `conversations/${conversationId}/messages`))
   );
+}
+
+export async function setConversationTyping(conversationId: string, isTyping: boolean): Promise<void> {
+  const uid = auth?.currentUser?.uid;
+  if (!uid || !db || !conversationId) return;
+  try {
+    await updateDoc(doc(db, "conversations", conversationId), {
+      [`typingAt.${uid}`]: isTyping ? serverTimestamp() : deleteField()
+    });
+  } catch {
+    // Non-critical ephemeral typing update
+  }
 }
 
 async function sendMessageInternal(
@@ -425,7 +480,8 @@ async function sendMessageInternal(
   me: UserProfile,
   type: MessageType,
   preview: string,
-  extraFields: Record<string, unknown>
+  extraFields: Record<string, unknown>,
+  replyTo?: ReplyTarget | null
 ): Promise<void> {
   const uid = requireUid();
   const firestore = requireDb();
@@ -435,12 +491,14 @@ async function sendMessageInternal(
   const msgPayload: Record<string, unknown> = {
     senderId: uid,
     senderUsername: me.username,
+    senderDisplayName: me.displayName.slice(0, 50),
     participantUids: conversation.participantUids,
     type,
     ...extraFields,
     readBy: [uid],
     createdAt: serverTimestamp()
   };
+  applyReplyFields(msgPayload, replyTo);
 
   const meIsA = conversation.userA === uid;
   const peerUid = meIsA ? conversation.userB : conversation.userA;
@@ -454,7 +512,8 @@ async function sendMessageInternal(
     [meIsA ? "usernameA" : "usernameB"]: me.username,
     [meIsA ? "initialsA" : "initialsB"]: me.avatarInitials,
     [`unreadCounts.${peerUid}`]: increment(1),
-    [`unreadCounts.${uid}`]: 0
+    [`unreadCounts.${uid}`]: 0,
+    [`typingAt.${uid}`]: deleteField()
   };
   if (me.photoUrl) {
     convUpdate[meIsA ? "photoUrlA" : "photoUrlB"] = me.photoUrl;
@@ -469,19 +528,21 @@ async function sendMessageInternal(
 export async function sendTextMessage(
   conversation: Conversation,
   me: UserProfile,
-  rawText: string
+  rawText: string,
+  replyTo?: ReplyTarget | null
 ): Promise<void> {
   const text = rawText.trim();
   if (!text || text.length > 2000) {
     throw new Error("Message must be between 1 and 2000 characters.");
   }
-  await sendMessageInternal(conversation, me, "TEXT", text.slice(0, 160), { text });
+  await sendMessageInternal(conversation, me, "TEXT", text.slice(0, 160), { text }, replyTo);
 }
 
 export async function sendImageMessage(
   conversation: Conversation,
   me: UserProfile,
-  payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string }
+  payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string },
+  replyTo?: ReplyTarget | null
 ): Promise<void> {
   const cleanUrl =
     payload.imageUrl?.startsWith("https://") && payload.imageUrl.length <= 500
@@ -502,7 +563,8 @@ export async function sendImageMessage(
     me,
     "IMAGE",
     cleanCaption ? `Photo: ${cleanCaption}`.slice(0, 160) : "Photo",
-    extra
+    extra,
+    replyTo
   );
 }
 
@@ -511,7 +573,8 @@ export async function sendVoiceMessage(
   me: UserProfile,
   audioBase64: string,
   durationMs: number,
-  waveform: number[]
+  waveform: number[],
+  replyTo?: ReplyTarget | null
 ): Promise<void> {
   if (!audioBase64 || audioBase64.length > 450_000) {
     throw new Error("Voice note exceeds free-tier size limit.");
@@ -521,11 +584,46 @@ export async function sendVoiceMessage(
   const secs = Math.floor((safeDuration % 60000) / 1000);
   const label = `Voice note (${mins}:${String(secs).padStart(2, "0")})`;
 
-  await sendMessageInternal(conversation, me, "VOICE", label, {
-    audioBase64,
-    audioDurationMs: safeDuration,
-    waveform: waveform.slice(0, 64).map((v) => Math.min(1, Math.max(0.05, Number(v) || 0.2)))
-  });
+  await sendMessageInternal(
+    conversation,
+    me,
+    "VOICE",
+    label,
+    {
+      audioBase64,
+      audioDurationMs: safeDuration,
+      waveform: waveform.slice(0, 64).map((v) => Math.min(1, Math.max(0.05, Number(v) || 0.2)))
+    },
+    replyTo
+  );
+}
+
+export async function sendVideoMessage(
+  conversation: Conversation,
+  me: UserProfile,
+  payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string },
+  replyTo?: ReplyTarget | null
+): Promise<void> {
+  const cleanUrl = payload.videoUrl.trim();
+  if (!cleanUrl.startsWith("https://") || cleanUrl.length > 500) {
+    throw new Error("Invalid video link.");
+  }
+  const cleanCaption = payload.caption?.trim().slice(0, 2000) || undefined;
+  const safeDuration = Math.min(600_000, Math.max(0, Math.round(payload.videoDurationMs)));
+  const extra: Record<string, unknown> = {
+    videoUrl: cleanUrl,
+    videoMime: (payload.videoMime || "video/mp4").slice(0, 40),
+    videoDurationMs: safeDuration
+  };
+  if (cleanCaption) extra.text = cleanCaption;
+  await sendMessageInternal(
+    conversation,
+    me,
+    "VIDEO",
+    cleanCaption ? `Video: ${cleanCaption}`.slice(0, 160) : "Video",
+    extra,
+    replyTo
+  );
 }
 
 export async function clearConversationUnread(conversationId: string): Promise<void> {
@@ -560,18 +658,410 @@ export async function markMessagesRead(conversationId: string, messages: ChatMes
   await batch.commit();
 }
 
-export async function deleteMessage(conversationId: string, messageId: string): Promise<void> {
-  requireUid();
-  const firestore = requireDb();
-  await writeBatch(firestore)
-    .delete(doc(firestore, "conversations", conversationId, "messages", messageId))
-    .commit();
+export async function toggleMessageReaction(
+  conversationId: string,
+  message: ChatMessage,
+  emoji: string
+): Promise<void> {
+  const uid = requireUid();
+  const current = message.reactions?.[uid];
+  await updateDoc(doc(requireDb(), "conversations", conversationId, "messages", message.id), {
+    [`reactions.${uid}`]: current === emoji ? deleteField() : emoji
+  });
 }
 
-export async function sendVideoMessage(
-  conversation: Conversation,
+export async function editMessage(
+  conversationId: string,
+  messageId: string,
+  rawText: string
+): Promise<void> {
+  requireUid();
+  const text = rawText.trim();
+  if (!text || text.length > 2000) {
+    throw new Error("Message must be between 1 and 2000 characters.");
+  }
+  await updateDoc(doc(requireDb(), "conversations", conversationId, "messages", messageId), {
+    text,
+    editedAt: serverTimestamp()
+  });
+}
+
+export async function softDeleteMessage(conversationId: string, messageId: string): Promise<void> {
+  requireUid();
+  await updateDoc(doc(requireDb(), "conversations", conversationId, "messages", messageId), {
+    isDeleted: true,
+    text: "This message was deleted",
+    imageUrl: deleteField(),
+    imageBase64: deleteField(),
+    videoUrl: deleteField(),
+    audioBase64: deleteField(),
+    waveform: deleteField()
+  });
+}
+
+export const deleteMessage = softDeleteMessage;
+
+// ======================= Group Chats =======================
+
+function memberMapOf(
+  uid: string,
+  displayName: string,
+  username: string,
+  initials: string,
+  photoUrl?: string
+): Record<string, string> {
+  const map: Record<string, string> = {
+    userId: uid,
+    displayName: displayName.slice(0, 50),
+    username,
+    initials: (initials || "KL").slice(0, 3)
+  };
+  if (photoUrl && photoUrl.length > 0 && photoUrl.length <= 80_000) {
+    map.photoUrl = photoUrl;
+  }
+  return map;
+}
+
+function parseGroupDoc(id: string, d: Record<string, unknown>): GroupChat {
+  const membersRaw = (d.members && typeof d.members === "object" ? d.members : {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+  const members: Record<string, GroupMember> = {};
+  for (const [k, v] of Object.entries(membersRaw)) {
+    if (!v || typeof v !== "object") continue;
+    members[k] = {
+      userId: String(v.userId || k),
+      displayName: String(v.displayName || "User"),
+      username: String(v.username || "user"),
+      initials: String(v.initials || "KL"),
+      photoUrl: typeof v.photoUrl === "string" ? v.photoUrl : undefined
+    };
+  }
+  return {
+    id,
+    name: String(d.name || "Group"),
+    photoUrl: typeof d.photoUrl === "string" ? d.photoUrl : undefined,
+    initials: String(d.initials || "GR"),
+    adminId: String(d.adminId || ""),
+    memberUids: Array.isArray(d.memberUids) ? (d.memberUids as string[]) : [],
+    members,
+    lastMessagePreview: String(d.lastMessagePreview || ""),
+    lastMessageType: (d.lastMessageType || "NONE") as MessageType,
+    lastMessageSenderId: String(d.lastMessageSenderId || ""),
+    lastMessageSenderName: String(d.lastMessageSenderName || ""),
+    lastMessageAt: (d.lastMessageAt as Timestamp | null) ?? null,
+    unreadCounts:
+      d.unreadCounts && typeof d.unreadCounts === "object"
+        ? (d.unreadCounts as Record<string, number>)
+        : undefined,
+    typingAt: parseTypingAt(d.typingAt),
+    createdAt: (d.createdAt as Timestamp | null) ?? null,
+    updatedAt: (d.updatedAt as Timestamp | null) ?? null
+  };
+}
+
+export function observeGroups(
+  uid: string,
+  onData: (groups: GroupChat[]) => void,
+  onError: (message: string) => void
+): Unsubscribe {
+  const q = query(collection(requireDb(), "groups"), where("memberUids", "array-contains", uid));
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: false },
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => parseGroupDoc(docSnap.id, docSnap.data()))
+        .sort((a, b) => timestampToMs(b.lastMessageAt) - timestampToMs(a.lastMessageAt));
+      onData(list);
+    },
+    (err) => onError(friendlyFirestoreMessage(err, "groups"))
+  );
+}
+
+export async function createGroup(
   me: UserProfile,
-  payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string }
+  rawName: string,
+  initialMembers: DirectoryEntry[],
+  photoUrl?: string | null
+): Promise<string> {
+  const uid = requireUid();
+  const name = rawName.trim().slice(0, 60);
+  if (!name) throw new Error("Group name cannot be empty.");
+
+  const members: Record<string, Record<string, string>> = {
+    [uid]: memberMapOf(uid, me.displayName, me.username, me.avatarInitials, me.photoUrl)
+  };
+  for (const entry of initialMembers) {
+    if (!entry.userId || entry.userId === uid) continue;
+    if (Object.keys(members).length >= 50) break;
+    members[entry.userId] = memberMapOf(
+      entry.userId,
+      entry.displayName,
+      entry.username,
+      entry.avatarInitials,
+      entry.photoUrl
+    );
+  }
+  const memberUids = Object.keys(members);
+  const rand = Math.random().toString(36).slice(2, 10);
+  const groupId = `grp_${Date.now()}_${rand}`;
+  const unreadCounts: Record<string, number> = {};
+  memberUids.forEach((m) => (unreadCounts[m] = 0));
+
+  const payload: Record<string, unknown> = {
+    name,
+    initials: initialsFor(name).slice(0, 3),
+    adminId: uid,
+    memberUids,
+    members,
+    lastMessagePreview: `${me.displayName} created "${name}"`.slice(0, 160),
+    lastMessageType: "NONE",
+    lastMessageSenderId: uid,
+    lastMessageSenderName: me.displayName.slice(0, 50),
+    lastMessageAt: serverTimestamp(),
+    unreadCounts,
+    typingAt: {},
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  };
+  if (photoUrl && photoUrl.length > 0 && photoUrl.length <= 80_000) {
+    payload.photoUrl = photoUrl;
+  }
+
+  await setDoc(doc(requireDb(), "groups", groupId), payload);
+  return groupId;
+}
+
+export async function updateGroupInfo(
+  groupId: string,
+  rawName: string,
+  photoUrl?: string | null
+): Promise<void> {
+  requireUid();
+  const name = rawName.trim().slice(0, 60);
+  if (!name) throw new Error("Group name cannot be empty.");
+  const patch: Record<string, unknown> = {
+    name,
+    initials: initialsFor(name).slice(0, 3),
+    updatedAt: serverTimestamp()
+  };
+  if (photoUrl === null) {
+    patch.photoUrl = deleteField();
+  } else if (typeof photoUrl === "string" && photoUrl.length > 0 && photoUrl.length <= 80_000) {
+    patch.photoUrl = photoUrl;
+  }
+  await updateDoc(doc(requireDb(), "groups", groupId), patch);
+}
+
+export async function addGroupMember(group: GroupChat, entry: DirectoryEntry): Promise<void> {
+  requireUid();
+  if (group.memberUids.includes(entry.userId)) throw new Error(`@${entry.username} is already in the group.`);
+  if (group.memberUids.length >= 50) throw new Error("Group already has the maximum of 50 members.");
+  const updatedUids = Array.from(new Set([...group.memberUids, entry.userId]));
+  await updateDoc(doc(requireDb(), "groups", group.id), {
+    memberUids: updatedUids,
+    [`members.${entry.userId}`]: memberMapOf(
+      entry.userId,
+      entry.displayName,
+      entry.username,
+      entry.avatarInitials,
+      entry.photoUrl
+    ),
+    [`unreadCounts.${entry.userId}`]: 0,
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function removeGroupMember(group: GroupChat, targetUid: string): Promise<void> {
+  requireUid();
+  if (targetUid === group.adminId) throw new Error("Cannot remove the group admin.");
+  const updatedUids = group.memberUids.filter((u) => u !== targetUid);
+  await updateDoc(doc(requireDb(), "groups", group.id), {
+    memberUids: updatedUids,
+    [`members.${targetUid}`]: deleteField(),
+    [`unreadCounts.${targetUid}`]: deleteField(),
+    [`typingAt.${targetUid}`]: deleteField(),
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function leaveGroup(group: GroupChat): Promise<void> {
+  const uid = requireUid();
+  const updatedUids = group.memberUids.filter((u) => u !== uid);
+  await updateDoc(doc(requireDb(), "groups", group.id), {
+    memberUids: updatedUids,
+    [`members.${uid}`]: deleteField(),
+    updatedAt: serverTimestamp()
+  });
+}
+
+export async function deleteGroup(groupId: string): Promise<void> {
+  requireUid();
+  await deleteDoc(doc(requireDb(), "groups", groupId));
+}
+
+export function observeGroupMessages(
+  groupId: string,
+  onData: (messages: ChatMessage[]) => void,
+  onError: (message: string) => void
+): Unsubscribe {
+  const col = collection(requireDb(), "groups", groupId, "messages");
+  return onSnapshot(
+    col,
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => parseMessageDoc(docSnap.id, docSnap.data()))
+        .sort(
+          (a, b) =>
+            (timestampToMs(a.createdAt) || Number.MAX_SAFE_INTEGER) -
+            (timestampToMs(b.createdAt) || Number.MAX_SAFE_INTEGER)
+        );
+      onData(list);
+    },
+    (err) => onError(friendlyFirestoreMessage(err, `groups/${groupId}/messages`))
+  );
+}
+
+export async function setGroupTyping(groupId: string, isTyping: boolean): Promise<void> {
+  const uid = auth?.currentUser?.uid;
+  if (!uid || !db || !groupId) return;
+  try {
+    await updateDoc(doc(db, "groups", groupId), {
+      [`typingAt.${uid}`]: isTyping ? serverTimestamp() : deleteField()
+    });
+  } catch {
+    // Non-critical ephemeral typing update
+  }
+}
+
+export async function clearGroupUnread(groupId: string): Promise<void> {
+  const uid = auth?.currentUser?.uid;
+  if (!uid || !db || !groupId) return;
+  try {
+    await updateDoc(doc(db, "groups", groupId), {
+      [`unreadCounts.${uid}`]: 0
+    });
+  } catch {
+    // Ignore offline
+  }
+}
+
+export async function markGroupMessagesRead(groupId: string, messages: ChatMessage[]): Promise<void> {
+  const uid = auth?.currentUser?.uid;
+  const firestore = db;
+  if (!uid || !firestore) return;
+  const unread = messages.filter((m) => m.senderId !== uid && !m.readBy.includes(uid));
+  if (unread.length === 0) return;
+
+  const batch = writeBatch(firestore);
+  unread.slice(0, 20).forEach((msg) => {
+    const ref = doc(firestore, "groups", groupId, "messages", msg.id);
+    const updated = Array.from(new Set([...msg.readBy, uid])).slice(0, 50);
+    batch.update(ref, { readBy: updated });
+  });
+  batch.update(doc(firestore, "groups", groupId), {
+    [`unreadCounts.${uid}`]: 0
+  });
+  await batch.commit();
+}
+
+async function sendGroupMessageInternal(
+  group: GroupChat,
+  me: UserProfile,
+  type: MessageType,
+  preview: string,
+  extraFields: Record<string, unknown>,
+  replyTo?: ReplyTarget | null
+): Promise<void> {
+  const uid = requireUid();
+  const firestore = requireDb();
+  const groupRef = doc(firestore, "groups", group.id);
+  const msgRef = doc(collection(groupRef, "messages"));
+
+  const msgPayload: Record<string, unknown> = {
+    senderId: uid,
+    senderUsername: me.username,
+    senderDisplayName: me.displayName.slice(0, 50),
+    participantUids: group.memberUids.slice(0, 50),
+    type,
+    ...extraFields,
+    readBy: [uid],
+    createdAt: serverTimestamp()
+  };
+  applyReplyFields(msgPayload, replyTo);
+
+  const groupUpdate: Record<string, unknown> = {
+    lastMessagePreview: preview.slice(0, 160),
+    lastMessageType: type,
+    lastMessageSenderId: uid,
+    lastMessageSenderName: me.displayName.slice(0, 50),
+    lastMessageAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+    [`unreadCounts.${uid}`]: 0,
+    [`typingAt.${uid}`]: deleteField()
+  };
+  group.memberUids.forEach((memberUid) => {
+    if (memberUid !== uid) {
+      groupUpdate[`unreadCounts.${memberUid}`] = increment(1);
+    }
+  });
+
+  const batch = writeBatch(firestore);
+  batch.set(msgRef, msgPayload);
+  batch.update(groupRef, groupUpdate);
+  await batch.commit();
+}
+
+export async function sendGroupTextMessage(
+  group: GroupChat,
+  me: UserProfile,
+  rawText: string,
+  replyTo?: ReplyTarget | null
+): Promise<void> {
+  const text = rawText.trim();
+  if (!text || text.length > 2000) {
+    throw new Error("Message must be between 1 and 2000 characters.");
+  }
+  await sendGroupMessageInternal(group, me, "TEXT", text.slice(0, 160), { text }, replyTo);
+}
+
+export async function sendGroupImageMessage(
+  group: GroupChat,
+  me: UserProfile,
+  payload: { imageUrl?: string; imageBase64?: string; mime: string; caption?: string },
+  replyTo?: ReplyTarget | null
+): Promise<void> {
+  const cleanUrl =
+    payload.imageUrl?.startsWith("https://") && payload.imageUrl.length <= 500
+      ? payload.imageUrl
+      : undefined;
+  const cleanBase64 =
+    payload.imageBase64 && payload.imageBase64.length <= 450_000 ? payload.imageBase64 : undefined;
+  if (!cleanUrl && !cleanBase64) {
+    throw new Error("Image upload failed or exceeds free-tier size limit.");
+  }
+  const cleanCaption = payload.caption?.trim().slice(0, 2000) || undefined;
+  const extra: Record<string, unknown> = { imageMime: payload.mime.slice(0, 40) };
+  if (cleanUrl) extra.imageUrl = cleanUrl;
+  if (cleanBase64) extra.imageBase64 = cleanBase64;
+  if (cleanCaption) extra.text = cleanCaption;
+  await sendGroupMessageInternal(
+    group,
+    me,
+    "IMAGE",
+    cleanCaption ? `Photo: ${cleanCaption}`.slice(0, 160) : "Photo",
+    extra,
+    replyTo
+  );
+}
+
+export async function sendGroupVideoMessage(
+  group: GroupChat,
+  me: UserProfile,
+  payload: { videoUrl: string; videoMime: string; videoDurationMs: number; caption?: string },
+  replyTo?: ReplyTarget | null
 ): Promise<void> {
   const cleanUrl = payload.videoUrl.trim();
   if (!cleanUrl.startsWith("https://") || cleanUrl.length > 500) {
@@ -585,45 +1075,128 @@ export async function sendVideoMessage(
     videoDurationMs: safeDuration
   };
   if (cleanCaption) extra.text = cleanCaption;
-  await sendMessageInternal(
-    conversation,
+  await sendGroupMessageInternal(
+    group,
     me,
     "VIDEO",
     cleanCaption ? `Video: ${cleanCaption}`.slice(0, 160) : "Video",
-    extra
+    extra,
+    replyTo
   );
 }
+
+export async function sendGroupVoiceMessage(
+  group: GroupChat,
+  me: UserProfile,
+  audioBase64: string,
+  durationMs: number,
+  waveform: number[],
+  replyTo?: ReplyTarget | null
+): Promise<void> {
+  if (!audioBase64 || audioBase64.length > 450_000) {
+    throw new Error("Voice note exceeds free-tier size limit.");
+  }
+  const safeDuration = Math.min(180_000, Math.max(0, Math.round(durationMs)));
+  const mins = Math.floor(safeDuration / 60000);
+  const secs = Math.floor((safeDuration % 60000) / 1000);
+  const label = `Voice note (${mins}:${String(secs).padStart(2, "0")})`;
+
+  await sendGroupMessageInternal(
+    group,
+    me,
+    "VOICE",
+    label,
+    {
+      audioBase64,
+      audioDurationMs: safeDuration,
+      waveform: waveform.slice(0, 64).map((v) => Math.min(1, Math.max(0.05, Number(v) || 0.2)))
+    },
+    replyTo
+  );
+}
+
+export async function toggleGroupReaction(
+  groupId: string,
+  message: ChatMessage,
+  emoji: string
+): Promise<void> {
+  const uid = requireUid();
+  const current = message.reactions?.[uid];
+  await updateDoc(doc(requireDb(), "groups", groupId, "messages", message.id), {
+    [`reactions.${uid}`]: current === emoji ? deleteField() : emoji
+  });
+}
+
+export async function editGroupMessage(
+  groupId: string,
+  messageId: string,
+  rawText: string
+): Promise<void> {
+  requireUid();
+  const text = rawText.trim();
+  if (!text || text.length > 2000) {
+    throw new Error("Message must be between 1 and 2000 characters.");
+  }
+  await updateDoc(doc(requireDb(), "groups", groupId, "messages", messageId), {
+    text,
+    editedAt: serverTimestamp()
+  });
+}
+
+export async function softDeleteGroupMessage(groupId: string, messageId: string): Promise<void> {
+  requireUid();
+  await updateDoc(doc(requireDb(), "groups", groupId, "messages", messageId), {
+    isDeleted: true,
+    text: "This message was deleted",
+    imageUrl: deleteField(),
+    imageBase64: deleteField(),
+    videoUrl: deleteField(),
+    audioBase64: deleteField(),
+    waveform: deleteField()
+  });
+}
+
+// ======================= Friendships (matched to firestore.rules uids + requestedBy) =======================
 
 export function observeFriendships(
   uid: string,
   onData: (friendships: Friendship[]) => void
 ): Unsubscribe {
-  const q = query(collection(requireDb(), "friendships"), where("participantUids", "array-contains", uid));
+  const q = query(collection(requireDb(), "friendships"), where("uids", "array-contains", uid));
   return onSnapshot(
     q,
     (snap) => {
-      const list: Friendship[] = snap.docs.map((docSnap) => {
-        const d = docSnap.data();
-        return {
-          id: docSnap.id,
-          participantUids: Array.isArray(d.participantUids) ? d.participantUids : [],
-          requesterId: String(d.requesterId || ""),
-          recipientId: String(d.recipientId || ""),
-          status: d.status === "ACCEPTED" ? "ACCEPTED" : "PENDING",
-          userA: String(d.userA || ""),
-          userB: String(d.userB || ""),
-          displayNameA: String(d.displayNameA || ""),
-          displayNameB: String(d.displayNameB || ""),
-          usernameA: String(d.usernameA || ""),
-          usernameB: String(d.usernameB || ""),
-          initialsA: String(d.initialsA || "KL"),
-          initialsB: String(d.initialsB || "KL"),
-          photoUrlA: typeof d.photoUrlA === "string" ? d.photoUrlA : undefined,
-          photoUrlB: typeof d.photoUrlB === "string" ? d.photoUrlB : undefined,
-          createdAt: d.createdAt ?? null,
-          updatedAt: d.updatedAt ?? null
-        };
-      });
+      const list: Friendship[] = snap.docs
+        .map((docSnap) => {
+          const d = docSnap.data();
+          const uids = Array.isArray(d.uids) ? (d.uids as string[]) : [];
+          const userA = String(d.userA || uids[0] || "");
+          const userB = String(d.userB || uids[1] || "");
+          const requestedBy = String(d.requestedBy || "");
+          const recipient = requestedBy === userA ? userB : userA;
+          return {
+            id: docSnap.id,
+            participantUids: uids,
+            uids,
+            requestedBy,
+            requesterId: requestedBy,
+            recipientId: recipient,
+            status: d.status === "ACCEPTED" ? "ACCEPTED" : "PENDING",
+            userA,
+            userB,
+            displayNameA: String(d.displayNameA || ""),
+            displayNameB: String(d.displayNameB || ""),
+            usernameA: String(d.usernameA || ""),
+            usernameB: String(d.usernameB || ""),
+            initialsA: String(d.initialsA || "KL"),
+            initialsB: String(d.initialsB || "KL"),
+            photoUrlA: typeof d.photoUrlA === "string" ? d.photoUrlA : undefined,
+            photoUrlB: typeof d.photoUrlB === "string" ? d.photoUrlB : undefined,
+            createdAt: d.createdAt ?? null,
+            updatedAt: d.updatedAt ?? null
+          };
+        })
+        .sort((a, b) => timestampToMs(b.updatedAt) - timestampToMs(a.updatedAt));
       onData(list);
     },
     () => onData([])
@@ -634,14 +1207,31 @@ export async function sendFriendRequest(me: UserProfile, peer: DirectoryEntry): 
   const uid = requireUid();
   if (peer.userId === uid) throw new Error("You can't add yourself as a friend.");
   const pairId = conversationIdFor(uid, peer.userId);
+  const ref = doc(requireDb(), "friendships", pairId);
+  const existing = await getDoc(ref);
+  if (existing.exists()) {
+    const status = existing.data().status;
+    if (status === "ACCEPTED") {
+      throw new Error(`You are already friends with @${peer.username}.`);
+    }
+    if (existing.data().requestedBy !== uid) {
+      await acceptFriendRequest(pairId, me);
+      return;
+    }
+    throw new Error(`Friend request already sent to @${peer.username}.`);
+  }
+
   const meIsA = uid < peer.userId;
+  const userA = meIsA ? uid : peer.userId;
+  const userB = meIsA ? peer.userId : uid;
+  const pA = meIsA ? me.photoUrl : peer.photoUrl;
+  const pB = meIsA ? peer.photoUrl : me.photoUrl;
   const payload: Record<string, unknown> = {
-    participantUids: [meIsA ? uid : peer.userId, meIsA ? peer.userId : uid],
-    requesterId: uid,
-    recipientId: peer.userId,
+    uids: [userA, userB],
+    userA,
+    userB,
+    requestedBy: uid,
     status: "PENDING",
-    userA: meIsA ? uid : peer.userId,
-    userB: meIsA ? peer.userId : uid,
     displayNameA: meIsA ? me.displayName : peer.displayName,
     displayNameB: meIsA ? peer.displayName : me.displayName,
     usernameA: meIsA ? me.username : peer.username,
@@ -651,9 +1241,9 @@ export async function sendFriendRequest(me: UserProfile, peer: DirectoryEntry): 
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
   };
-  if (meIsA ? me.photoUrl : peer.photoUrl) payload.photoUrlA = meIsA ? me.photoUrl : peer.photoUrl;
-  if (meIsA ? peer.photoUrl : me.photoUrl) payload.photoUrlB = meIsA ? peer.photoUrl : me.photoUrl;
-  await setDoc(doc(requireDb(), "friendships", pairId), payload);
+  if (pA && pA.length <= 80_000) payload.photoUrlA = pA;
+  if (pB && pB.length <= 80_000) payload.photoUrlB = pB;
+  await setDoc(ref, payload);
 }
 
 export async function acceptFriendRequest(pairId: string, me: UserProfile): Promise<void> {
@@ -669,7 +1259,9 @@ export async function acceptFriendRequest(pairId: string, me: UserProfile): Prom
     [meIsA ? "usernameA" : "usernameB"]: me.username,
     [meIsA ? "initialsA" : "initialsB"]: me.avatarInitials
   };
-  if (me.photoUrl) patch[meIsA ? "photoUrlA" : "photoUrlB"] = me.photoUrl;
+  if (me.photoUrl && me.photoUrl.length <= 80_000) {
+    patch[meIsA ? "photoUrlA" : "photoUrlB"] = me.photoUrl;
+  }
   await updateDoc(ref, patch);
 }
 
@@ -677,6 +1269,8 @@ export async function removeFriendship(pairId: string): Promise<void> {
   requireUid();
   await deleteDoc(doc(requireDb(), "friendships", pairId));
 }
+
+// ======================= 24h Mutual-Friends Stories =======================
 
 export function observeActiveStories(
   myUid: string,
@@ -702,7 +1296,7 @@ export function observeActiveStories(
             authorId: String(d.authorId || ""),
             authorUsername: String(d.authorUsername || ""),
             authorDisplayName: String(d.authorDisplayName || ""),
-            authorInitials: String(d.authorInitials || "WZ"),
+            authorInitials: String(d.authorInitials || "KL"),
             authorPhotoUrl: typeof d.authorPhotoUrl === "string" ? d.authorPhotoUrl : undefined,
             mediaType: (d.mediaType || "TEXT") as StoryMediaType,
             text: typeof d.text === "string" ? d.text : undefined,

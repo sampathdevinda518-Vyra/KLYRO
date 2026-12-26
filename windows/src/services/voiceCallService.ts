@@ -12,6 +12,7 @@ import {
   type Unsubscribe
 } from "firebase/firestore";
 import { requireDb } from "../firebase";
+import { getSoundPrefs } from "./soundService";
 import { conversationIdFor, timestampToMs, type Conversation, type UserProfile } from "../types";
 
 export type CallStatus = "RINGING" | "ACCEPTED" | "DECLINED" | "ENDED" | "MISSED";
@@ -115,6 +116,7 @@ class SubtleRingtone {
 
   start(mode: "incoming" | "outgoing"): void {
     this.stop();
+    if (mode === "incoming" && !getSoundPrefs().callRingtoneEnabled) return;
     try {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;

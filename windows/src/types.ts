@@ -52,13 +52,50 @@ export interface Conversation {
   lastMessageSenderId: string;
   lastMessageAt?: Timestamp | null;
   unreadCounts?: Record<string, number>;
+  typingAt?: Record<string, Timestamp | null>;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
+}
+
+export interface GroupMember {
+  userId: string;
+  displayName: string;
+  username: string;
+  initials: string;
+  photoUrl?: string;
+}
+
+export interface GroupChat {
+  id: string;
+  name: string;
+  photoUrl?: string;
+  initials: string;
+  adminId: string;
+  memberUids: string[];
+  members: Record<string, GroupMember>;
+  lastMessagePreview: string;
+  lastMessageType: MessageType;
+  lastMessageSenderId: string;
+  lastMessageSenderName: string;
+  lastMessageAt?: Timestamp | null;
+  unreadCounts?: Record<string, number>;
+  typingAt?: Record<string, Timestamp | null>;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export interface ReplyTarget {
+  messageId: string;
+  senderName: string;
+  preview: string;
+  type: MessageType;
 }
 
 export interface Friendship {
   id: string;
   participantUids: string[];
+  uids?: string[];
+  requestedBy?: string;
   requesterId: string;
   recipientId: string;
   status: "PENDING" | "ACCEPTED";
@@ -80,6 +117,7 @@ export interface ChatMessage {
   id: string;
   senderId: string;
   senderUsername: string;
+  senderDisplayName?: string;
   participantUids: string[];
   type: MessageType;
   text?: string;
@@ -92,6 +130,13 @@ export interface ChatMessage {
   audioBase64?: string;
   audioDurationMs?: number;
   waveform?: number[];
+  isDeleted?: boolean;
+  editedAt?: Timestamp | null;
+  reactions?: Record<string, string>;
+  replyToId?: string;
+  replyToSenderName?: string;
+  replyToPreview?: string;
+  replyToType?: MessageType;
   readBy: string[];
   createdAt?: Timestamp | null;
 }
@@ -206,6 +251,8 @@ declare global {
 }
 
 export const ONLINE_TTL_MS = 95_000;
+export const TYPING_TTL_MS = 6_500;
+export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 const USERNAME_REGEX = /^[a-z0-9_]{3,24}$/;
 
 export function normalizeUsername(raw: string): string {
@@ -242,6 +289,58 @@ export function conversationIdFor(uid1: string, uid2: string): string {
 export function unreadCountFor(conv: Conversation, myUid: string): number {
   const v = conv.unreadCounts?.[myUid];
   return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+}
+
+export function groupUnreadCountFor(group: GroupChat, myUid: string): number {
+  const v = group.unreadCounts?.[myUid];
+  return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+}
+
+export function isPeerTyping(conv: Conversation, myUid: string, nowMs = Date.now()): boolean {
+  const map = conv.typingAt;
+  if (!map) return false;
+  for (const [uid, ts] of Object.entries(map)) {
+    if (uid === myUid) continue;
+    const ms = timestampToMs(ts);
+    if (ms > 0 && nowMs - ms <= TYPING_TTL_MS) return true;
+  }
+  return false;
+}
+
+export function groupTypingLabel(group: GroupChat, myUid: string, nowMs = Date.now()): string | null {
+  const map = group.typingAt;
+  if (!map) return null;
+  const typers: string[] = [];
+  for (const [uid, ts] of Object.entries(map)) {
+    if (uid === myUid) continue;
+    const ms = timestampToMs(ts);
+    if (ms > 0 && nowMs - ms <= TYPING_TTL_MS) {
+      const m = group.members[uid];
+      typers.push(m?.displayName?.split(/\s+/)[0] || m?.username || "Someone");
+    }
+  }
+  if (typers.length === 0) return null;
+  if (typers.length === 1) return `${typers[0]} is typing…`;
+  return `${typers.slice(0, 2).join(", ")} are typing…`;
+}
+
+export function formatMessagePreview(msg: ChatMessage): string {
+  if (msg.isDeleted) return "This message was deleted";
+  if (msg.type === "IMAGE") return msg.text ? `Photo: ${msg.text}` : "Photo";
+  if (msg.type === "VIDEO") return msg.text ? `Video: ${msg.text}` : "Video";
+  if (msg.type === "VOICE") {
+    return `Voice note (${formatDuration(msg.audioDurationMs ?? 0)})`;
+  }
+  return (msg.text || "Message").slice(0, 160);
+}
+
+export function makeReplyTarget(msg: ChatMessage, fallbackSenderName: string): ReplyTarget {
+  return {
+    messageId: msg.id,
+    senderName: (msg.senderDisplayName || fallbackSenderName || `@${msg.senderUsername}`).slice(0, 50),
+    preview: formatMessagePreview(msg).slice(0, 160),
+    type: msg.type === "NONE" ? "TEXT" : msg.type
+  };
 }
 
 export function friendshipPeer(fr: Friendship, myUid: string) {
