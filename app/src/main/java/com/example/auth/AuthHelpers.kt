@@ -18,7 +18,9 @@ import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Companion.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
 import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.OAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -93,6 +95,13 @@ fun attemptAutoSignIn(
     }
 }
 
+/**
+ * 3-tier Google Sign-In:
+ * 1) Play Services Credential Manager (GetSignInWithGoogleOption)
+ * 2) Play Services Credential Manager (GetGoogleIdOption, all accounts)
+ * 3) Firebase Auth web OAuth (OAuthProvider "google.com") — works even when Play Services
+ *    throws false GetCredentialCancellationException or APK SHA-1 isn't registered yet.
+ */
 fun onGoogleSignInClicked(
     context: Context,
     credentialManager: CredentialManager,
@@ -116,67 +125,60 @@ fun onGoogleSignInClicked(
             val result = withTimeoutOrNull(SIGN_IN_TIMEOUT_MS) {
                 credentialManager.getCredential(activity, request)
             }
-            if (result == null) {
-                onAuthError("Google Sign-In timed out. Check your internet connection and try again.")
-                return@launch
+            if (result != null) {
+                val cred = result.credential
+                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    val authResult = withTimeoutOrNull(SIGN_IN_TIMEOUT_MS) {
+                        Firebase.auth.signInWithCredential(
+                            GoogleAuthProvider.getCredential(token, null)
+                        ).await()
+                    }
+                    if (authResult?.user != null || Firebase.auth.currentUser != null) {
+                        onAuthSuccess()
+                        return@launch
+                    }
+                }
             }
-
-            val cred = result.credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val authResult = withTimeoutOrNull(SIGN_IN_TIMEOUT_MS) {
-                    Firebase.auth.signInWithCredential(
-                        GoogleAuthProvider.getCredential(token, null)
-                    ).await()
-                }
-                if (authResult == null) {
-                    onAuthError("Firebase login timed out after Google Sign-In. Please retry.")
-                    return@launch
-                }
-                if (authResult.user != null || Firebase.auth.currentUser != null) {
-                    onAuthSuccess()
-                } else {
-                    onAuthError("Login succeeded but no Firebase session was created. Please retry.")
-                }
-            } else {
-                onAuthError("Unexpected credential type returned from Google.")
-            }
+            Log.w("Auth", "Primary Credential Manager returned no session; trying GoogleIdOption fallback.")
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            Log.w("Auth", "Credential Manager threw cancellation (often false-positive on SHA-1/Android 14+): ${e.message}")
         } catch (e: CancellationException) {
             throw e
         } catch (e: NoCredentialException) {
             Log.w("Auth", "NoCredentialException, trying GoogleIdOption fallback: ${e.message}")
-            tryFallbackGoogleIdSignIn(
-                activity = activity,
-                context = context,
-                credentialManager = credentialManager,
-                clientId = clientId,
-                onAuthSuccess = onAuthSuccess,
-                onAuthError = onAuthError,
-                onAuthCancelled = onAuthCancelled
-            )
         } catch (e: GetCredentialException) {
-            Log.e("Auth", "GetCredentialException during Google Sign-In", e)
-            onAuthError(formatAuthFailureMessage(context, e.message ?: e.type))
+            Log.w("Auth", "GetCredentialException (${e.type}), trying fallback: ${e.message}")
         } catch (e: Exception) {
-            Log.e("Auth", "Google Sign-In failed", e)
-            onAuthError(formatAuthFailureMessage(context, e.localizedMessage ?: "Sign in failed. Please try again."))
+            Log.w("Auth", "Primary Google Sign-In failed, trying fallback: ${e.message}")
         }
+
+        val tier2Ok = tryFallbackGoogleIdSignIn(
+            activity = activity,
+            credentialManager = credentialManager,
+            clientId = clientId,
+            onAuthSuccess = onAuthSuccess
+        )
+        if (tier2Ok) return@launch
+
+        // Tier 3: Firebase Auth web OAuth — completely bypasses Play Services Credential Manager & SHA-1 issues.
+        launchFirebaseWebGoogleSignIn(
+            activity = activity,
+            context = context,
+            onAuthSuccess = onAuthSuccess,
+            onAuthError = onAuthError,
+            onAuthCancelled = onAuthCancelled
+        )
     }
 }
 
 private suspend fun tryFallbackGoogleIdSignIn(
     activity: Activity,
-    context: Context,
     credentialManager: CredentialManager,
     clientId: String,
-    onAuthSuccess: () -> Unit,
-    onAuthError: (String) -> Unit,
-    onAuthCancelled: () -> Unit
-) {
-    try {
+    onAuthSuccess: () -> Unit
+): Boolean {
+    return try {
         val option = GetGoogleIdOption.Builder()
             .setFilterByAuthorizedAccounts(false)
             .setServerClientId(clientId)
@@ -184,12 +186,9 @@ private suspend fun tryFallbackGoogleIdSignIn(
         val request = GetCredentialRequest.Builder()
             .addCredentialOption(option)
             .build()
-        val result = withTimeoutOrNull(SIGN_IN_TIMEOUT_MS) {
+        val result = withTimeoutOrNull(18_000L) {
             credentialManager.getCredential(activity, request)
-        } ?: run {
-            onAuthError("Google Sign-In timed out. Please try again.")
-            return
-        }
+        } ?: return false
         val cred = result.credential
         if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
             val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
@@ -198,18 +197,54 @@ private suspend fun tryFallbackGoogleIdSignIn(
             }
             if (authResult?.user != null || Firebase.auth.currentUser != null) {
                 onAuthSuccess()
-            } else {
-                onAuthError("Firebase login timed out. Please retry.")
+                return true
             }
-        } else {
-            onAuthError("Unexpected credential type returned.")
         }
-    } catch (_: GetCredentialCancellationException) {
-        onAuthCancelled()
+        false
+    } catch (e: GetCredentialCancellationException) {
+        Log.w("Auth", "Fallback GoogleIdOption cancelled; proceeding to web OAuth: ${e.message}")
+        false
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        onAuthError(formatAuthFailureMessage(context, e.localizedMessage ?: "No Google account available."))
+        Log.w("Auth", "Fallback GoogleIdOption failed; proceeding to web OAuth: ${e.message}")
+        false
+    }
+}
+
+private fun launchFirebaseWebGoogleSignIn(
+    activity: Activity,
+    context: Context,
+    onAuthSuccess: () -> Unit,
+    onAuthError: (String) -> Unit,
+    onAuthCancelled: () -> Unit
+) {
+    val provider = OAuthProvider.newBuilder("google.com")
+        .addCustomParameter("prompt", "select_account")
+        .build()
+
+    val existingPending = Firebase.auth.pendingAuthResult
+    val task = existingPending ?: Firebase.auth.startActivityForSignInWithProvider(activity, provider)
+
+    task.addOnSuccessListener { authResult ->
+        if (authResult.user != null || Firebase.auth.currentUser != null) {
+            onAuthSuccess()
+        } else {
+            onAuthError("Google Sign-In completed, but no session was created. Please try again.")
+        }
+    }.addOnFailureListener { err ->
+        val code = (err as? FirebaseAuthException)?.errorCode.orEmpty()
+        val raw = err.localizedMessage ?: err.message ?: "Google Sign-In failed."
+        val lower = raw.lowercase()
+        val userCancelled = code == "ERROR_WEB_CONTEXT_CANCELED" ||
+            lower.contains("canceled by user") ||
+            lower.contains("cancelled by user")
+        if (userCancelled) {
+            onAuthCancelled()
+        } else {
+            Log.e("Auth", "Web OAuth Google Sign-In failed ($code): $raw", err)
+            onAuthError(formatAuthFailureMessage(context, raw))
+        }
     }
 }
 

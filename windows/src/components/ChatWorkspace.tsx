@@ -1562,7 +1562,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               <span>{formatTime(msg.createdAt)}</span>
                               {isMine &&
                                 (readByPeer ? (
-                                  <CheckCheck size={14} color="#EF4444" />
+                                  <CheckCheck size={14} color="#38BDF8" strokeWidth={2.5} />
                                 ) : (
                                   <Check size={14} color="rgba(255,255,255,0.65)" />
                                 ))}
@@ -1646,7 +1646,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               {!isDeleted &&
                                 isMine &&
                                 (readByPeer ? (
-                                  <CheckCheck size={14} color="#fff" />
+                                  <CheckCheck size={14} color="#38BDF8" strokeWidth={2.5} />
                                 ) : (
                                   <Check size={14} color="rgba(255,255,255,0.72)" />
                                 ))}

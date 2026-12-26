@@ -1,7 +1,9 @@
 package com.example.update
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -12,9 +14,11 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 sealed interface AppUpdateState {
     data object Idle : AppUpdateState
@@ -188,10 +192,18 @@ object AppUpdateManager {
         val safeStartUrl = sanitizeGithubUrl(downloadUrl)
             ?: return@withContext Result.failure(IllegalArgumentException("Untrusted update URL."))
 
-        val updatesDir = File(context.externalCacheDir ?: context.cacheDir, "updates").apply {
+        val updatesDir = File(context.cacheDir, "updates").apply {
             if (!exists()) mkdirs()
             // Clean older cached APKs
             listFiles()?.forEach { old ->
+                if (old.isFile && old.name.endsWith(".apk")) {
+                    runCatching { old.delete() }
+                }
+            }
+        }
+        // Clean legacy externalCacheDir APKs if any exist
+        context.externalCacheDir?.let { ext ->
+            File(ext, "updates").listFiles()?.forEach { old ->
                 if (old.isFile && old.name.endsWith(".apk")) {
                     runCatching { old.delete() }
                 }
@@ -273,6 +285,12 @@ object AppUpdateManager {
                 return@withContext Result.failure(IllegalStateException("Downloaded APK file appears incomplete."))
             }
 
+            val validationError = validateDownloadedApk(context, destFile)
+            if (validationError != null) {
+                runCatching { destFile.delete() }
+                return@withContext Result.failure(IllegalStateException(validationError))
+            }
+
             onProgress(100, formatMb(destFile.length()), formatMb(destFile.length()))
             Result.success(destFile)
         } catch (e: Exception) {
@@ -315,6 +333,7 @@ object AppUpdateManager {
             )
             val installIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("KLYRO Update", uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -322,6 +341,88 @@ object AppUpdateManager {
             true
         }.getOrDefault(false)
     }
+
+    @Suppress("DEPRECATION")
+    private fun validateDownloadedApk(context: Context, apkFile: File): String? {
+        // 1. Verify ZIP/APK magic bytes (PK\x03\x04)
+        val header = ByteArray(4)
+        val bytesRead = runCatching {
+            FileInputStream(apkFile).use { it.read(header) }
+        }.getOrDefault(0)
+        if (bytesRead < 4 ||
+            header[0] != 0x50.toByte() ||
+            header[1] != 0x4B.toByte() ||
+            header[2] != 0x03.toByte() ||
+            header[3] != 0x04.toByte()
+        ) {
+            return "Downloaded file is not a valid Android APK. Please try again."
+        }
+
+        val pm = context.packageManager
+        val sigFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+
+        val archiveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.PackageInfoFlags.of(sigFlags.toLong())
+            )
+        } else {
+            pm.getPackageArchiveInfo(apkFile.absolutePath, sigFlags)
+        } ?: return "APK package appears damaged or unreadable. Please re-download."
+
+        if (archiveInfo.packageName != context.packageName) {
+            return "Downloaded APK belongs to a different app package (${archiveInfo.packageName})."
+        }
+
+        val installedInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(
+                    context.packageName,
+                    PackageManager.PackageInfoFlags.of(sigFlags.toLong())
+                )
+            } else {
+                pm.getPackageInfo(context.packageName, sigFlags)
+            }
+        }.getOrNull()
+
+        if (installedInfo != null) {
+            val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archiveInfo.longVersionCode
+            } else {
+                archiveInfo.versionCode.toLong()
+            }
+            val installedCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                installedInfo.longVersionCode
+            } else {
+                installedInfo.versionCode.toLong()
+            }
+            if (archiveCode < installedCode) {
+                return "New release has a lower version code ($archiveCode < $installedCode). Rebuild a newer release in GitHub Actions."
+            }
+
+            val archiveSha = extractCertSha1(archiveInfo)
+            val installedSha = extractCertSha1(installedInfo)
+            if (!archiveSha.isNullOrBlank() && !installedSha.isNullOrBlank() && archiveSha != installedSha) {
+                return "Signing key mismatch: this update was signed differently from your installed app. Uninstall the old app once, then install the new APK."
+            }
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractCertSha1(info: android.content.pm.PackageInfo): String? = runCatching {
+        val bytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+        } else {
+            info.signatures?.firstOrNull()?.toByteArray()
+        } ?: return@runCatching null
+        MessageDigest.getInstance("SHA-1").digest(bytes)
+            .joinToString(":") { "%02X".format(it) }
+    }.getOrNull()
 
     fun openUpdateLink(context: Context, url: String): Boolean {
         val safeUrl = sanitizeGithubUrl(url) ?: return false

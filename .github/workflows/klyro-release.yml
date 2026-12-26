@@ -4,23 +4,12 @@ on:
   push:
     tags:
       - "v*.*.*"
-      - "android-v*.*.*"
-      - "windows-v*.*.*"
   workflow_dispatch:
     inputs:
       version:
         description: "Release version (e.g. 1.0.2)"
         required: true
         type: string
-      target:
-        description: "Which platform to build & release"
-        required: true
-        type: choice
-        default: both
-        options:
-          - both
-          - android
-          - windows
 
 permissions:
   contents: write
@@ -31,38 +20,25 @@ jobs:
     outputs:
       version: ${{ steps.meta.outputs.version }}
       tag: ${{ steps.meta.outputs.tag }}
-      target: ${{ steps.meta.outputs.target }}
-      build_android: ${{ steps.meta.outputs.build_android }}
-      build_windows: ${{ steps.meta.outputs.build_windows }}
       owner: ${{ steps.meta.outputs.owner }}
       repo: ${{ steps.meta.outputs.repo }}
-      run_number: ${{ github.run_number }}
+      version_code: ${{ steps.meta.outputs.version_code }}
     steps:
-      - name: Resolve version, target, tag, and repo
+      - name: Resolve version, tag, versionCode, and repo
         id: meta
         env:
           INPUT_VERSION: ${{ inputs.version }}
-          INPUT_TARGET: ${{ inputs.target }}
           REF_NAME: ${{ github.ref_name }}
           FULL_REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           if [ -n "$INPUT_VERSION" ]; then
             RAW_VERSION="$INPUT_VERSION"
-            TARGET="${INPUT_TARGET:-both}"
           else
             RAW_VERSION="$REF_NAME"
-            if echo "$REF_NAME" | grep -q '^android-v'; then
-              TARGET="android"
-            elif echo "$REF_NAME" | grep -q '^windows-v'; then
-              TARGET="windows"
-            else
-              TARGET="both"
-            fi
           fi
 
-          CLEAN_VERSION="${RAW_VERSION#android-v}"
-          CLEAN_VERSION="${CLEAN_VERSION#windows-v}"
-          CLEAN_VERSION="${CLEAN_VERSION#v}"
+          CLEAN_VERSION="${RAW_VERSION#v}"
           CLEAN_VERSION="${CLEAN_VERSION#V}"
 
           if ! echo "$CLEAN_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
@@ -70,34 +46,19 @@ jobs:
             exit 1
           fi
 
-          if [ "$TARGET" = "android" ]; then
-            TAG="android-v${CLEAN_VERSION}"
-            BUILD_ANDROID="true"
-            BUILD_WINDOWS="false"
-          elif [ "$TARGET" = "windows" ]; then
-            TAG="windows-v${CLEAN_VERSION}"
-            BUILD_ANDROID="false"
-            BUILD_WINDOWS="true"
-          else
-            TAG="v${CLEAN_VERSION}"
-            BUILD_ANDROID="true"
-            BUILD_WINDOWS="true"
-          fi
-
+          TAG="v${CLEAN_VERSION}"
           OWNER="${FULL_REPO%%/*}"
           REPO="${FULL_REPO#*/}"
+          VER_CODE=$((100 + RUN_NUMBER))
           echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "target=$TARGET" >> "$GITHUB_OUTPUT"
-          echo "build_android=$BUILD_ANDROID" >> "$GITHUB_OUTPUT"
-          echo "build_windows=$BUILD_WINDOWS" >> "$GITHUB_OUTPUT"
           echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
           echo "repo=$REPO" >> "$GITHUB_OUTPUT"
-          echo "Resolved target=$TARGET tag=$TAG version=$CLEAN_VERSION"
+          echo "version_code=$VER_CODE" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=$TAG version=$CLEAN_VERSION version_code=$VER_CODE"
 
   build-android:
     needs: prepare
-    if: needs.prepare.outputs.build_android == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -171,7 +132,7 @@ jobs:
       - name: Build KLYRO Android APK
         env:
           VER_NAME: ${{ needs.prepare.outputs.version }}
-          VER_CODE: ${{ needs.prepare.outputs.run_number }}
+          VER_CODE: ${{ needs.prepare.outputs.version_code }}
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleDebug -PklyroVersionName="$VER_NAME" -PklyroVersionCode="$VER_CODE" --no-daemon --stacktrace
@@ -183,14 +144,13 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          name: KLYRO Android ${{ needs.prepare.outputs.tag }}
+          name: KLYRO ${{ needs.prepare.outputs.tag }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: KLYRO-v${{ needs.prepare.outputs.version }}.apk
 
   build-windows:
-    needs: prepare
-    if: needs.prepare.outputs.build_windows == 'true'
+    needs: [prepare, build-android]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -255,7 +215,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ needs.prepare.outputs.tag }}
-          name: KLYRO Windows ${{ needs.prepare.outputs.tag }}
+          name: KLYRO ${{ needs.prepare.outputs.tag }}
           fail_on_unmatched_files: false
           files: |
             windows/dist-electron-build/*.exe

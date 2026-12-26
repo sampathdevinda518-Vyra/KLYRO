@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,8 @@ import com.example.ui.theme.CrimsonPrimary
 import com.example.ui.theme.CrimsonSoft
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
 
 @Composable
 fun AuthScreen(
@@ -71,6 +74,20 @@ fun AuthScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val pending = Firebase.auth.pendingAuthResult ?: return@LaunchedEffect
+        isLoading = true
+        pending.addOnSuccessListener { res ->
+            isLoading = false
+            if (res.user != null || Firebase.auth.currentUser != null) {
+                onAuthSuccess()
+            }
+        }.addOnFailureListener { err ->
+            isLoading = false
+            errorMessage = err.localizedMessage ?: "Sign-in did not complete. Please try again."
+        }
+    }
 
     Box(
         contentAlignment = Alignment.Center,

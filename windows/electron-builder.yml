@@ -7,9 +7,15 @@ directories:
 files:
   - dist/**/*
   - dist-electron/**/*
+  - build/icon.ico
   - build/icon.png
   - update-config.json
   - package.json
+extraResources:
+  - from: build/icon.ico
+    to: build/icon.ico
+  - from: build/icon.png
+    to: build/icon.png
 win:
   target:
     - target: nsis
@@ -18,7 +24,7 @@ win:
     - target: portable
       arch:
         - x64
-  icon: build/icon.png
+  icon: build/icon.ico
 nsis:
   artifactName: "${productName}-Setup-${version}-${arch}.${ext}"
   oneClick: false
@@ -28,6 +34,9 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: KLYRO
   uninstallDisplayName: KLYRO Desktop
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
 portable:
   artifactName: "${productName}-Portable-${version}-${arch}.${ext}"
 publish:
