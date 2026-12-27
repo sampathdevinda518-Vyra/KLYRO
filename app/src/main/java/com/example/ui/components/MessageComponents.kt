@@ -117,6 +117,7 @@ import com.example.model.ChatHelpers
 import com.example.model.ChatMessage
 import com.example.model.MessageType
 import com.example.model.ReplyTarget
+import com.example.model.VisualMode
 import com.example.security.AppLockManager
 import com.example.ui.state.ChatViewModel
 import com.example.ui.state.VoiceDraftState
@@ -179,7 +180,11 @@ fun WyzeMessageBubble(
 ) {
     val visualMode = LocalVisualMode.current
     var dragOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
-    val animatedOffset by animateFloatAsState(targetValue = dragOffsetX, label = "swipe_reply_offset")
+    val animatedOffset = if (visualMode == VisualMode.PERFORMANCE) {
+        dragOffsetX
+    } else {
+        animateFloatAsState(targetValue = dragOffsetX, label = "swipe_reply_offset").value
+    }
     val swipeThreshold = 90f
 
     val emojiOnlyList = remember(message.type, message.text, message.isDeleted) {
@@ -241,7 +246,7 @@ fun WyzeMessageBubble(
             horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(animatedOffset.roundToInt(), 0) }
+                .graphicsLayer { translationX = animatedOffset }
                 .draggable(
                     orientation = Orientation.Horizontal,
                     enabled = !message.isDeleted,
@@ -1157,20 +1162,6 @@ fun WyzeChatComposer(
                                                         AppLockManager.suppressNextBackgroundLock = false
                                                         onPermissionDeniedToast("Could not open video picker.")
                                                     }
-                                            }
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Encrypted File", color = TextPrimary) },
-                                        leadingIcon = { Icon(Icons.Rounded.InsertDriveFile, contentDescription = null, tint = CrimsonSoft) },
-                                        onClick = {
-                                            showAttachMenu = false
-                                            AppLockManager.suppressNextBackgroundLock = true
-                                            runCatching {
-                                                filePicker.launch(arrayOf("*/*"))
-                                            }.onFailure {
-                                                AppLockManager.suppressNextBackgroundLock = false
-                                                onPermissionDeniedToast("Could not open file picker.")
                                             }
                                         }
                                     )

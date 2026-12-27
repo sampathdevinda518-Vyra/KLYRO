@@ -2560,7 +2560,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 fileInputRef.current?.click();
                               }}
                             >
-                              <MatImage size={16} color="#FCA5A5" /> Encrypted Photo
+                              <MatImage size={16} color="#FCA5A5" /> Photo
                             </button>
                             <button
                               type="button"
@@ -2569,16 +2569,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 videoInputRef.current?.click();
                               }}
                             >
-                              <MatVideocam size={16} color="#FCA5A5" /> Encrypted Video (25 MB)
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setShowAttachMenu(false);
-                                docFileInputRef.current?.click();
-                              }}
-                            >
-                              <MatInsertDriveFile size={16} color="#FCA5A5" /> Encrypted File (25 MB)
+                              <MatVideocam size={16} color="#FCA5A5" /> Video (25 MB)
                             </button>
                           </div>
                         )}

@@ -13,8 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -24,8 +25,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.dp
 import com.example.model.VisualMode
 import com.example.ui.theme.CrimsonPrimary
-import com.example.ui.theme.ObsidianBorder
-import com.example.ui.theme.ObsidianSurfaceElevated
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -34,10 +33,14 @@ val LocalVisualMode = compositionLocalOf { VisualMode.BALANCED }
 private val PitchBlack = Color(0xFF000000)
 private val CrimsonWaveBright = Color(0xFFD10B12)
 private val CrimsonWaveDeep = Color(0xFF5A0408)
+private val CrimsonHighlightBalanced = Color(0xFFFF3A40).copy(alpha = 0.18f)
+private val CrimsonHighlightAppearance = Color(0xFFFF4248).copy(alpha = 0.24f)
 
 /**
- * Deep pitch-black (#000000) cinematic background with subtle drifting crimson silk waves
- * inspired by the KLYRO 11.png chat theme.
+ * Deep pitch-black (#000000) cinematic background scaled across RAM tiers:
+ * - PERFORMANCE (1GB–2GB RAM): flat pitch-black with zero gradients, paths, or animations.
+ * - BALANCED (4GB–6GB RAM): static crimson waves cached once per layout size.
+ * - APPEARANCE (6GB+ RAM): smooth drifting crimson waves with cached strokes and paths.
  */
 @Composable
 fun DynamicWyzeBackground(
@@ -54,58 +57,47 @@ fun DynamicWyzeBackground(
         }
 
         VisualMode.BALANCED -> {
-            val topWave = androidx.compose.runtime.remember { Path() }
-            val bottomWave = androidx.compose.runtime.remember { Path() }
             Box(
                 modifier = modifier
                     .fillMaxSize()
                     .background(PitchBlack)
-                    .drawBehind {
+                    .drawWithCache {
                         val w = size.width
                         val h = size.height
+                        val topGlow = Brush.radialGradient(
+                            colors = listOf(CrimsonWaveBright.copy(alpha = 0.24f), Color.Transparent),
+                            center = Offset(w * 0.14f, h * 0.04f),
+                            radius = size.maxDimension * 0.42f
+                        )
+                        val bottomGlow = Brush.radialGradient(
+                            colors = listOf(CrimsonWaveDeep.copy(alpha = 0.36f), Color.Transparent),
+                            center = Offset(w * 0.90f, h * 0.80f),
+                            radius = size.maxDimension * 0.50f
+                        )
+                        val topWave = Path().apply {
+                            moveTo(-w * 0.1f, h * 0.06f)
+                            cubicTo(w * 0.22f, h * 0.16f, w * 0.36f, -h * 0.02f, w * 0.65f, h * 0.09f)
+                        }
+                        val bottomWave = Path().apply {
+                            moveTo(w * 0.35f, h * 0.98f)
+                            cubicTo(w * 0.62f, h * 0.72f, w * 0.78f, h * 0.88f, w * 1.12f, h * 0.66f)
+                        }
+                        val topGlowStroke = Stroke(width = 6.dp.toPx())
+                        val topFineStroke = Stroke(width = 1.6.dp.toPx())
+                        val bottomGlowStroke = Stroke(width = 18.dp.toPx())
+                        val bottomFineStroke = Stroke(width = 2.dp.toPx())
+                        val topGlowColor = CrimsonWaveBright.copy(alpha = 0.26f)
+                        val bottomGlowColor = CrimsonWaveDeep.copy(alpha = 0.42f)
+                        val bottomFineColor = CrimsonWaveBright.copy(alpha = 0.22f)
 
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(CrimsonWaveBright.copy(alpha = 0.24f), Color.Transparent),
-                                center = Offset(w * 0.14f, h * 0.04f),
-                                radius = size.maxDimension * 0.42f
-                            )
-                        )
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(CrimsonWaveDeep.copy(alpha = 0.36f), Color.Transparent),
-                                center = Offset(w * 0.90f, h * 0.80f),
-                                radius = size.maxDimension * 0.50f
-                            )
-                        )
-
-                        topWave.reset()
-                        topWave.moveTo(-w * 0.1f, h * 0.06f)
-                        topWave.cubicTo(w * 0.22f, h * 0.16f, w * 0.36f, -h * 0.02f, w * 0.65f, h * 0.09f)
-                        drawPath(
-                            path = topWave,
-                            color = CrimsonWaveBright.copy(alpha = 0.26f),
-                            style = Stroke(width = 6.dp.toPx())
-                        )
-                        drawPath(
-                            path = topWave,
-                            color = Color(0xFFFF3A40).copy(alpha = 0.18f),
-                            style = Stroke(width = 1.6.dp.toPx())
-                        )
-
-                        bottomWave.reset()
-                        bottomWave.moveTo(w * 0.35f, h * 0.98f)
-                        bottomWave.cubicTo(w * 0.62f, h * 0.72f, w * 0.78f, h * 0.88f, w * 1.12f, h * 0.66f)
-                        drawPath(
-                            path = bottomWave,
-                            color = CrimsonWaveDeep.copy(alpha = 0.42f),
-                            style = Stroke(width = 18.dp.toPx())
-                        )
-                        drawPath(
-                            path = bottomWave,
-                            color = CrimsonWaveBright.copy(alpha = 0.22f),
-                            style = Stroke(width = 2.dp.toPx())
-                        )
+                        onDrawBehind {
+                            drawRect(brush = topGlow)
+                            drawRect(brush = bottomGlow)
+                            drawPath(path = topWave, color = topGlowColor, style = topGlowStroke)
+                            drawPath(path = topWave, color = CrimsonHighlightBalanced, style = topFineStroke)
+                            drawPath(path = bottomWave, color = bottomGlowColor, style = bottomGlowStroke)
+                            drawPath(path = bottomWave, color = bottomFineColor, style = bottomFineStroke)
+                        }
                     }
             ) {
                 content()
@@ -113,14 +105,14 @@ fun DynamicWyzeBackground(
         }
 
         VisualMode.APPEARANCE -> {
-            val topWave = androidx.compose.runtime.remember { Path() }
-            val bottomWave = androidx.compose.runtime.remember { Path() }
+            val topWave = remember { Path() }
+            val bottomWave = remember { Path() }
             val transition = rememberInfiniteTransition(label = "klyro_silk_wave")
             val phase by transition.animateFloat(
                 initialValue = 0f,
                 targetValue = (Math.PI * 2).toFloat(),
                 animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = if (isPlaying) 9000 else 15000, easing = LinearEasing),
+                    animation = tween(durationMillis = if (isPlaying) 10000 else 18000, easing = LinearEasing),
                     repeatMode = RepeatMode.Restart
                 ),
                 label = "klyro_wave_phase"
@@ -129,62 +121,64 @@ fun DynamicWyzeBackground(
                 modifier = modifier
                     .fillMaxSize()
                     .background(PitchBlack)
-                    .drawBehind {
+                    .drawWithCache {
                         val w = size.width
                         val h = size.height
-                        val sway = sin(phase) * h * 0.03f
-                        val drift = cos(phase) * w * 0.05f
+                        val topRadius = size.maxDimension * 0.46f
+                        val bottomRadius = size.maxDimension * 0.54f
+                        val topGlowStroke = Stroke(width = 8.dp.toPx())
+                        val topFineStroke = Stroke(width = 1.8.dp.toPx())
+                        val bottomGlowStroke = Stroke(width = 22.dp.toPx())
+                        val bottomFineStroke = Stroke(width = 2.2.dp.toPx())
+                        val topGlowColor = CrimsonWaveBright.copy(alpha = 0.30f)
+                        val bottomGlowColor = CrimsonWaveDeep.copy(alpha = 0.44f)
+                        val topStrokeColor = CrimsonWaveBright.copy(alpha = 0.32f)
+                        val bottomStrokeColor = CrimsonWaveDeep.copy(alpha = 0.50f)
+                        val bottomFineColor = CrimsonWaveBright.copy(alpha = 0.28f)
 
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(CrimsonWaveBright.copy(alpha = 0.30f), Color.Transparent),
-                                center = Offset(w * 0.16f + drift, h * 0.05f + sway),
-                                radius = size.maxDimension * 0.46f
+                        onDrawBehind {
+                            val sway = sin(phase) * h * 0.03f
+                            val drift = cos(phase) * w * 0.05f
+
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(topGlowColor, Color.Transparent),
+                                    center = Offset(w * 0.16f + drift, h * 0.05f + sway),
+                                    radius = topRadius
+                                ),
+                                radius = topRadius,
+                                center = Offset(w * 0.16f + drift, h * 0.05f + sway)
                             )
-                        )
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(CrimsonWaveDeep.copy(alpha = 0.44f), Color.Transparent),
-                                center = Offset(w * 0.88f - drift, h * 0.78f - sway),
-                                radius = size.maxDimension * 0.54f
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(bottomGlowColor, Color.Transparent),
+                                    center = Offset(w * 0.88f - drift, h * 0.78f - sway),
+                                    radius = bottomRadius
+                                ),
+                                radius = bottomRadius,
+                                center = Offset(w * 0.88f - drift, h * 0.78f - sway)
                             )
-                        )
 
-                        topWave.reset()
-                        topWave.moveTo(-w * 0.1f, h * 0.05f + sway)
-                        topWave.cubicTo(
-                            w * 0.22f + drift, h * 0.17f - sway,
-                            w * 0.40f, -h * 0.02f + sway,
-                            w * 0.72f, h * 0.10f - sway
-                        )
-                        drawPath(
-                            path = topWave,
-                            color = CrimsonWaveBright.copy(alpha = 0.32f),
-                            style = Stroke(width = 8.dp.toPx())
-                        )
-                        drawPath(
-                            path = topWave,
-                            color = Color(0xFFFF4248).copy(alpha = 0.24f),
-                            style = Stroke(width = 1.8.dp.toPx())
-                        )
+                            topWave.reset()
+                            topWave.moveTo(-w * 0.1f, h * 0.05f + sway)
+                            topWave.cubicTo(
+                                w * 0.22f + drift, h * 0.17f - sway,
+                                w * 0.40f, -h * 0.02f + sway,
+                                w * 0.72f, h * 0.10f - sway
+                            )
+                            drawPath(path = topWave, color = topStrokeColor, style = topGlowStroke)
+                            drawPath(path = topWave, color = CrimsonHighlightAppearance, style = topFineStroke)
 
-                        bottomWave.reset()
-                        bottomWave.moveTo(w * 0.28f, h * 1.0f)
-                        bottomWave.cubicTo(
-                            w * 0.58f - drift, h * 0.72f + sway,
-                            w * 0.78f, h * 0.89f - sway,
-                            w * 1.15f, h * 0.64f + sway
-                        )
-                        drawPath(
-                            path = bottomWave,
-                            color = CrimsonWaveDeep.copy(alpha = 0.50f),
-                            style = Stroke(width = 22.dp.toPx())
-                        )
-                        drawPath(
-                            path = bottomWave,
-                            color = CrimsonWaveBright.copy(alpha = 0.28f),
-                            style = Stroke(width = 2.2.dp.toPx())
-                        )
+                            bottomWave.reset()
+                            bottomWave.moveTo(w * 0.28f, h * 1.0f)
+                            bottomWave.cubicTo(
+                                w * 0.58f - drift, h * 0.72f + sway,
+                                w * 0.78f, h * 0.89f - sway,
+                                w * 1.15f, h * 0.64f + sway
+                            )
+                            drawPath(path = bottomWave, color = bottomStrokeColor, style = bottomGlowStroke)
+                            drawPath(path = bottomWave, color = bottomFineColor, style = bottomFineStroke)
+                        }
                     }
             ) {
                 content()

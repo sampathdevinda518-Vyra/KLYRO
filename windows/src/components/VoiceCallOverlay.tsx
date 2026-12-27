@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   MatCall,
   MatCallEnd,
@@ -11,6 +11,7 @@ import {
   MatPersonAdd
 } from "./MaterialIcons";
 import { Avatar } from "./Avatar";
+import { desktopBridge } from "../services/desktopBridge";
 import type { CallUiState } from "../services/voiceCallService";
 import type { GroupCallParticipant, GroupCallUiState } from "../services/groupCallService";
 
@@ -53,16 +54,33 @@ export const VoiceCallOverlay: React.FC<VoiceCallOverlayProps> = ({
   const isOneToOneActive = call.phase !== "idle";
   const [minimized, setMinimized] = useState(false);
   const [showAddPicker, setShowAddPicker] = useState(false);
+  const [pillPos, setPillPos] = useState<{ x: number; y: number } | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
 
   const activeCallKey = isGroupActive ? groupCall?.callId : call.callId;
   useEffect(() => {
     setMinimized(false);
     setShowAddPicker(false);
+    setPillPos(null);
   }, [activeCallKey]);
 
   if (!isOneToOneActive && !isGroupActive) return null;
 
   const phase = isGroupActive ? groupCall!.phase : call.phase;
+
+  // On Windows desktop, incoming calls ALWAYS pop up in the external native always-on-top window
+  // (never inside the main app window). Once answered, the call UI appears inside the app.
+  if (phase === "incoming" && desktopBridge.isDesktop) {
+    return null;
+  }
+
   const isMuted = isGroupActive ? groupCall!.isMuted : call.isMuted;
   const durationSec = isGroupActive ? groupCall!.durationSec : call.durationSec;
   const endReason = isGroupActive ? groupCall!.endReason : call.endReason;
@@ -120,16 +138,60 @@ export const VoiceCallOverlay: React.FC<VoiceCallOverlayProps> = ({
   );
   const invitable = availablePeople.filter((p) => p.uid && !currentMemberUids.has(p.uid));
 
-  // Minimized floating bar so user can chat freely during a call
+  const onPillPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+      moved: false
+    };
+  };
+
+  const onPillPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragStateRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) d.moved = true;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+    const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+    const nextX = Math.min(maxX, Math.max(8, d.origX + dx));
+    const nextY = Math.min(maxY, Math.max(8, d.origY + dy));
+    setPillPos({ x: nextX, y: nextY });
+  };
+
+  const onPillPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = dragStateRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (!d.moved && !(e.target as HTMLElement).closest("button")) {
+      setMinimized(false);
+    }
+  };
+
+  // Draggable minimized floating bar so user can move it anywhere & chat freely during a call
   if (minimized && phase !== "ended") {
     return (
       <div
         role="region"
         aria-label="Active voice call bar"
+        onPointerDown={onPillPointerDown}
+        onPointerMove={onPillPointerMove}
+        onPointerUp={onPillPointerUp}
         style={{
           position: "fixed",
-          top: 14,
-          right: 18,
+          ...(pillPos
+            ? { left: pillPos.x, top: pillPos.y }
+            : { top: 14, right: 18 }),
           zIndex: 1200,
           display: "flex",
           alignItems: "center",
@@ -141,16 +203,17 @@ export const VoiceCallOverlay: React.FC<VoiceCallOverlayProps> = ({
           boxShadow: "0 12px 32px rgba(0,0,0,0.6)",
           backdropFilter: "blur(14px)",
           color: "#F4F4F5",
-          maxWidth: 390
+          maxWidth: 390,
+          cursor: "grab",
+          userSelect: "none",
+          touchAction: "none"
         }}
       >
         <div
-          onClick={() => setMinimized(false)}
           style={{
             display: "flex",
             alignItems: "center",
             gap: 10,
-            cursor: "pointer",
             minWidth: 0
           }}
         >

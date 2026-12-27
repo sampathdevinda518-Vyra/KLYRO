@@ -165,8 +165,10 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect }) => {
       style={{
         display: "flex",
         flexDirection: "column",
-        width: 344,
+        width: 356,
         maxWidth: "calc(100vw - 32px)",
+        boxSizing: "border-box",
+        overflow: "hidden",
         background: "#141417",
         border: "1px solid rgba(255,255,255,0.1)",
         borderRadius: 18,
@@ -179,10 +181,12 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect }) => {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: `repeat(${EMOJI_CATEGORIES.length}, 1fr)`,
+          gridTemplateColumns: `repeat(${EMOJI_CATEGORIES.length}, minmax(0, 1fr))`,
           gap: 2,
           paddingBottom: 6,
-          borderBottom: "1px solid rgba(255,255,255,0.08)"
+          borderBottom: "1px solid rgba(255,255,255,0.08)",
+          width: "100%",
+          boxSizing: "border-box"
         }}
       >
         {EMOJI_CATEGORIES.map((cat, idx) => {
@@ -196,9 +200,13 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect }) => {
               aria-label={cat.label}
               onClick={() => setActiveIdx(idx)}
               style={{
+                width: "100%",
+                minWidth: 0,
                 height: 34,
+                padding: 0,
                 border: "none",
                 borderRadius: 9,
+                boxSizing: "border-box",
                 background: active ? "rgba(242,15,22,0.22)" : "transparent",
                 color: active ? "#F20F16" : "#A1A1AA",
                 display: "flex",
@@ -218,10 +226,14 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect }) => {
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(8, 1fr)",
+          gridTemplateColumns: "repeat(8, minmax(0, 1fr))",
           gap: 2,
+          width: "100%",
           maxHeight: 206,
           overflowY: "auto",
+          overflowX: "hidden",
+          scrollbarWidth: "thin",
+          boxSizing: "border-box",
           paddingRight: 2
         }}
       >
@@ -234,11 +246,18 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({ onSelect }) => {
               onSelect(emoji);
             }}
             style={{
-              height: 38,
+              width: "100%",
+              minWidth: 0,
+              height: 36,
+              padding: 0,
+              margin: 0,
               border: "none",
-              borderRadius: 9,
+              borderRadius: 8,
+              boxSizing: "border-box",
+              overflow: "hidden",
               background: "transparent",
-              fontSize: 21,
+              fontSize: 20,
+              lineHeight: 1,
               cursor: "pointer",
               display: "flex",
               alignItems: "center",

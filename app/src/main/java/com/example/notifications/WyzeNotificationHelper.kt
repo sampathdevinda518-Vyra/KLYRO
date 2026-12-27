@@ -97,12 +97,24 @@ object WyzeNotificationHelper {
     fun ensureChannelsAndCleanLegacy(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         nm.cancel(LEGACY_FOREGROUND_NOTIFICATION_ID)
-        nm.cancel(FOREGROUND_SYNC_NOTIFICATION_ID)
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_BACKGROUND) }
         runCatching { nm.deleteNotificationChannel(LEGACY_CHANNEL_MESSAGES) }
-        runCatching { nm.deleteNotificationChannel(CHANNEL_SYNC) }
+
+        val syncChannel = NotificationChannel(
+            CHANNEL_SYNC,
+            "Background Connection",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "Keeps incoming calls and messages arriving when KLYRO is closed."
+            enableVibration(false)
+            enableLights(false)
+            setShowBadge(false)
+            setSound(null, null)
+            lockscreenVisibility = Notification.VISIBILITY_SECRET
+        }
+        nm.createNotificationChannel(syncChannel)
 
         val msgSoundUri = WyzeSoundEngine.messageToneUri(context)
         val msgAudioAttrs = AudioAttributes.Builder()
@@ -155,6 +167,36 @@ object WyzeNotificationHelper {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         nm.createNotificationChannel(callsChannel)
+    }
+
+    /**
+     * Builds the minimal silent foreground notification required by Android so
+     * incoming calls and messages continue arriving after KLYRO is swiped closed.
+     */
+    fun buildSilentSyncNotification(context: Context): Notification {
+        val appContext = context.applicationContext
+        ensureChannelsAndCleanLegacy(appContext)
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            appContext,
+            FOREGROUND_SYNC_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(appContext, CHANNEL_SYNC)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("KLYRO")
+            .setContentText("Active")
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setSilent(true)
+            .setOngoing(true)
+            .setShowWhen(false)
+            .setContentIntent(pi)
+            .build()
     }
 
     /**
@@ -213,7 +255,11 @@ object WyzeNotificationHelper {
             )
 
             val callerTitle = callerName.ifBlank { "@$callerUsername" }
-            val subtitle = if (callerUsername.isNotBlank()) "Incoming voice call · @$callerUsername" else "Incoming voice call"
+            val subtitle = when {
+                callId.startsWith("gcall_") -> "Incoming group voice call"
+                callerUsername.isNotBlank() -> "Incoming voice call · @$callerUsername"
+                else -> "Incoming voice call"
+            }
 
             val builder = NotificationCompat.Builder(appContext, CHANNEL_CALLS)
                 .setSmallIcon(R.mipmap.ic_launcher)

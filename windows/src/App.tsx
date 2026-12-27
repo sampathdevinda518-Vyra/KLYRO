@@ -601,14 +601,6 @@ export const App: React.FC = () => {
           subtitle: "Incoming voice call",
           initials: call.callerInitials || "KL"
         });
-        const windowHidden = document.visibilityState !== "visible" || !document.hasFocus();
-        if (settings.notificationsEnabled && windowHidden) {
-          desktopBridge.showNotification({
-            conversationId: call.conversationId,
-            title: call.callerDisplayName || `@${call.callerUsername}`,
-            body: "Incoming voice call"
-          });
-        }
       },
       onError: (msg) => showToast(msg)
     });
@@ -626,14 +618,6 @@ export const App: React.FC = () => {
           subtitle: `Group call · ${gCall.participantUids.length} members`,
           initials: (gCall.groupName || "GC").slice(0, 2).toUpperCase()
         });
-        const windowHidden = document.visibilityState !== "visible" || !document.hasFocus();
-        if (settings.notificationsEnabled && windowHidden) {
-          desktopBridge.showNotification({
-            conversationId: gCall.groupId || gCall.id,
-            title: gCall.groupName || "Group Voice Call",
-            body: "Incoming group voice call"
-          });
-        }
       },
       onError: (msg) => showToast(msg)
     });

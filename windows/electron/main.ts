@@ -569,7 +569,7 @@ function showCallPopupWindow(payload: {
     transparent: true,
     alwaysOnTop: true,
     resizable: false,
-    movable: false,
+    movable: true,
     skipTaskbar: true,
     focusable: true,
     show: false,
@@ -589,14 +589,14 @@ function showCallPopupWindow(payload: {
 <html><head><meta charset="utf-8"><style>
   *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
   body{background:transparent;padding:6px;overflow:hidden;user-select:none;}
-  .card{background:linear-gradient(135deg,#240d10 0%,#0f0f12 100%);border:1px solid rgba(242,15,22,0.45);border-radius:20px;padding:14px 16px;color:#fff;box-shadow:0 12px 32px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:12px;height:136px;justify-content:space-between;}
+  .card{-webkit-app-region:drag;cursor:move;background:linear-gradient(135deg,#240d10 0%,#0f0f12 100%);border:1px solid rgba(242,15,22,0.52);border-radius:20px;padding:14px 16px;color:#fff;box-shadow:0 12px 32px rgba(0,0,0,0.7);display:flex;flex-direction:column;gap:12px;height:136px;justify-content:space-between;}
   .top{display:flex;align-items:center;gap:12px;}
   .avatar{width:46px;height:46px;border-radius:50%;background:linear-gradient(135deg,#f20f16,#9e0b10);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;flex-shrink:0;box-shadow:0 0 0 3px rgba(242,15,22,0.22);}
   .meta{min-width:0;flex:1;}
   .name{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .sub{font-size:12px;color:#fca5a5;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .actions{display:flex;gap:10px;}
-  .btn{flex:1;height:40px;border:none;border-radius:999px;font-size:13.5px;font-weight:600;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;}
+  .actions{-webkit-app-region:no-drag;display:flex;gap:10px;}
+  .btn{-webkit-app-region:no-drag;flex:1;height:40px;border:none;border-radius:999px;font-size:13.5px;font-weight:600;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;}
   .decline{background:#ef4444;}
   .decline:hover{background:#dc2626;}
   .accept{background:#22c55e;}
