@@ -747,5 +747,95 @@ service cloud.firestore {
                        isValidId(logId) &&
                        (request.auth.uid in existing().participantUids);
     }
+
+    // --- /groupCalls/{callId} (Cross-platform Group Voice Calls & WebRTC Mesh) ---
+    function isValidGroupCall(data) {
+      return data.groupName is string && data.groupName.size() >= 1 && data.groupName.size() <= 60 &&
+             (!('groupId' in data) || data.groupId == null || (data.groupId is string && data.groupId.size() <= 128)) &&
+             isOptString(data, 'groupPhotoUrl', 200000) &&
+             data.hostId is string && data.hostId.size() >= 1 && data.hostId.size() <= 128 &&
+             data.participantUids is list &&
+             data.participantUids.size() >= 2 &&
+             data.participantUids.size() <= 12 &&
+             (data.hostId in data.participantUids) &&
+             data.activeUids is list &&
+             data.activeUids.size() <= 12 &&
+             data.invitedUids is list &&
+             data.invitedUids.size() <= 12 &&
+             data.status in ['RINGING', 'ACTIVE', 'ENDED'] &&
+             data.createdAt is timestamp &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    match /groupCalls/{callId} {
+      allow get: if isSignedIn() &&
+                    isValidId(callId) &&
+                    (resource == null || (request.auth.uid in existing().participantUids));
+
+      allow list: if isSignedIn() &&
+                     (request.auth.uid in resource.data.participantUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       isValidGroupCall(incoming()) &&
+                       incoming().hostId == request.auth.uid &&
+                       (request.auth.uid in incoming().activeUids) &&
+                       incoming().status in ['RINGING', 'ACTIVE'] &&
+                       isValidTimestamp(incoming().createdAt);
+
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       (request.auth.uid in existing().participantUids) &&
+                       incoming().hostId == existing().hostId &&
+                       incoming().participantUids is list &&
+                       incoming().participantUids.size() >= 2 &&
+                       incoming().participantUids.size() <= 12 &&
+                       incoming().activeUids is list &&
+                       incoming().activeUids.size() <= 12 &&
+                       incoming().invitedUids is list &&
+                       incoming().invitedUids.size() <= 12 &&
+                       incoming().status in ['RINGING', 'ACTIVE', 'ENDED'] &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'participantUids', 'activeUids', 'invitedUids',
+                         'memberNames', 'memberUsernames', 'memberInitials', 'memberPhotos',
+                         'status', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() &&
+                       isValidId(callId) &&
+                       (request.auth.uid in existing().participantUids);
+
+      match /signals/{signalId} {
+        allow get: if isSignedIn() &&
+                      isValidId(callId) &&
+                      isValidId(signalId) &&
+                      (request.auth.uid in get(/databases/$(database)/documents/groupCalls/$(callId)).data.participantUids);
+
+        allow list: if isSignedIn() &&
+                       isValidId(callId) &&
+                       (request.auth.uid in get(/databases/$(database)/documents/groupCalls/$(callId)).data.participantUids);
+
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(signalId) &&
+                         incoming().fromUid == request.auth.uid &&
+                         incoming().toUid is string &&
+                         incoming().toUid != request.auth.uid &&
+                         (request.auth.uid in get(/databases/$(database)/documents/groupCalls/$(callId)).data.participantUids) &&
+                         (incoming().toUid in get(/databases/$(database)/documents/groupCalls/$(callId)).data.participantUids) &&
+                         incoming().type in ['OFFER', 'ANSWER', 'ICE'] &&
+                         (!('sdp' in incoming()) || incoming().sdp == null || (incoming().sdp is string && incoming().sdp.size() <= 60000)) &&
+                         (!('candidate' in incoming()) || incoming().candidate == null || (incoming().candidate is string && incoming().candidate.size() <= 2000)) &&
+                         isValidTimestamp(incoming().createdAt);
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(signalId) &&
+                         (request.auth.uid in get(/databases/$(database)/documents/groupCalls/$(callId)).data.participantUids);
+      }
+    }
   }
 }

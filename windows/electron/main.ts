@@ -7,6 +7,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  screen,
   session,
   shell,
   Tray
@@ -23,6 +24,7 @@ import {
 } from "./security";
 
 let mainWindow: BrowserWindow | null = null;
+let callPopupWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let shutdownAcked = false;
@@ -312,6 +314,20 @@ function createWindow(): void {
 
   mainWindow.once("ready-to-show", () => {
     mainWindow?.show();
+    mainWindow?.webContents.send("wyze:window-visibility", true);
+  });
+
+  mainWindow.on("minimize", () => {
+    mainWindow?.webContents.send("wyze:window-visibility", false);
+  });
+  mainWindow.on("hide", () => {
+    mainWindow?.webContents.send("wyze:window-visibility", false);
+  });
+  mainWindow.on("restore", () => {
+    mainWindow?.webContents.send("wyze:window-visibility", true);
+  });
+  mainWindow.on("show", () => {
+    mainWindow?.webContents.send("wyze:window-visibility", true);
   });
 
   // Allow only https:// external links in the OS browser
@@ -337,6 +353,7 @@ function createWindow(): void {
 
   mainWindow.on("closed", () => {
     mainWindow = null;
+    closeCallPopupWindow();
   });
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
@@ -494,6 +511,129 @@ function registerIpc(): void {
     else mainWindow.maximize();
   });
   ipcMain.on("window:close-or-hide", () => mainWindow?.close());
+
+  ipcMain.on(
+    "call:show-popup",
+    (
+      _,
+      payload: {
+        callId: string;
+        callerName: string;
+        callerUsername: string;
+        subtitle?: string;
+        initials?: string;
+      }
+    ) => {
+      showCallPopupWindow(payload);
+    }
+  );
+  ipcMain.on("call:close-popup", () => closeCallPopupWindow());
+}
+
+function closeCallPopupWindow(): void {
+  if (callPopupWindow && !callPopupWindow.isDestroyed()) {
+    callPopupWindow.destroy();
+  }
+  callPopupWindow = null;
+}
+
+function escapeHtml(raw: string): string {
+  return String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function showCallPopupWindow(payload: {
+  callId: string;
+  callerName: string;
+  callerUsername: string;
+  subtitle?: string;
+  initials?: string;
+}): void {
+  closeCallPopupWindow();
+  const display = screen.getPrimaryDisplay();
+  const workArea = display.workArea;
+  const width = 348;
+  const height = 148;
+  const x = Math.round(workArea.x + workArea.width - width - 16);
+  const y = Math.round(workArea.y + workArea.height - height - 16);
+
+  callPopupWindow = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    frame: false,
+    transparent: true,
+    alwaysOnTop: true,
+    resizable: false,
+    movable: false,
+    skipTaskbar: true,
+    focusable: true,
+    show: false,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true
+    }
+  });
+  callPopupWindow.setAlwaysOnTop(true, "screen-saver");
+
+  const safeName = escapeHtml(payload.callerName || payload.callerUsername || "KLYRO Call").slice(0, 48);
+  const safeSub = escapeHtml(payload.subtitle || "Incoming voice call").slice(0, 64);
+  const safeInit = escapeHtml((payload.initials || safeName.slice(0, 2) || "KY").toUpperCase()).slice(0, 2);
+
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  *{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+  body{background:transparent;padding:6px;overflow:hidden;user-select:none;}
+  .card{background:linear-gradient(135deg,#240d10 0%,#0f0f12 100%);border:1px solid rgba(242,15,22,0.45);border-radius:20px;padding:14px 16px;color:#fff;box-shadow:0 12px 32px rgba(0,0,0,0.65);display:flex;flex-direction:column;gap:12px;height:136px;justify-content:space-between;}
+  .top{display:flex;align-items:center;gap:12px;}
+  .avatar{width:46px;height:46px;border-radius:50%;background:linear-gradient(135deg,#f20f16,#9e0b10);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;flex-shrink:0;box-shadow:0 0 0 3px rgba(242,15,22,0.22);}
+  .meta{min-width:0;flex:1;}
+  .name{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .sub{font-size:12px;color:#fca5a5;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .actions{display:flex;gap:10px;}
+  .btn{flex:1;height:40px;border:none;border-radius:999px;font-size:13.5px;font-weight:600;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;}
+  .decline{background:#ef4444;}
+  .decline:hover{background:#dc2626;}
+  .accept{background:#22c55e;}
+  .accept:hover{background:#16a34a;}
+</style></head><body>
+  <div class="card">
+    <div class="top">
+      <div class="avatar">${safeInit}</div>
+      <div class="meta">
+        <div class="name">${safeName}</div>
+        <div class="sub">${safeSub}</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn decline" onclick="window.location.href='klyro-call://decline'">Decline</button>
+      <button class="btn accept" onclick="window.location.href='klyro-call://answer'">Answer</button>
+    </div>
+  </div>
+</body></html>`;
+
+  callPopupWindow.webContents.on("will-navigate", (event, url) => {
+    event.preventDefault();
+    if (url.startsWith("klyro-call://answer")) {
+      showMainWindow();
+      mainWindow?.webContents.send("call:popup-action", { action: "answer", callId: payload.callId });
+      closeCallPopupWindow();
+    } else if (url.startsWith("klyro-call://decline")) {
+      mainWindow?.webContents.send("call:popup-action", { action: "decline", callId: payload.callId });
+      closeCallPopupWindow();
+    }
+  });
+
+  callPopupWindow.once("ready-to-show", () => {
+    callPopupWindow?.showInactive();
+  });
+
+  callPopupWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 }
 
 app.on("before-quit", (event) => {

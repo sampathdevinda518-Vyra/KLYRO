@@ -172,6 +172,30 @@ export const desktopBridge = {
     return window.wyzeDesktop ? window.wyzeDesktop.onFocusSearch(cb) : () => {};
   },
 
+  onWindowVisibility(cb: (visible: boolean) => void): () => void {
+    return window.wyzeDesktop ? window.wyzeDesktop.onWindowVisibility(cb) : () => {};
+  },
+
+  showIncomingCallPopup(payload: {
+    callId: string;
+    callerName: string;
+    callerUsername: string;
+    subtitle?: string;
+    initials?: string;
+  }) {
+    window.wyzeDesktop?.showIncomingCallPopup(payload);
+  },
+
+  closeIncomingCallPopup() {
+    window.wyzeDesktop?.closeIncomingCallPopup();
+  },
+
+  onCallPopupAction(
+    cb: (payload: { action: "answer" | "decline"; callId: string }) => void
+  ): () => void {
+    return window.wyzeDesktop ? window.wyzeDesktop.onCallPopupAction(cb) : () => {};
+  },
+
   notifyShutdownReady() {
     window.wyzeDesktop?.notifyShutdownReady();
   }

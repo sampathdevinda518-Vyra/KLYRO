@@ -120,7 +120,10 @@ fun ChatDetailPane(
     onSendFile: (Uri, ReplyTarget?) -> Unit = { _, _ -> },
     onOpenEncryptedLightbox: ((String, String, Map<String, Map<String, String>>) -> Unit)? = null,
     onOpenEncryptedVideo: ((ChatMessage) -> Unit)? = null,
-    onOpenFile: ((ChatMessage) -> Unit)? = null
+    onOpenFile: ((ChatMessage) -> Unit)? = null,
+    onMentionClick: ((String) -> Unit)? = null,
+    onForwardMessage: ((ChatMessage) -> Unit)? = null,
+    onDownloadMedia: ((ChatMessage) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -433,7 +436,8 @@ fun ChatDetailPane(
                                     onOpenEncryptedLightbox = onOpenEncryptedLightbox,
                                     onOpenEncryptedVideo = onOpenEncryptedVideo,
                                     onOpenFile = onOpenFile,
-                                    isPeerOnline = isPeerOnline
+                                    isPeerOnline = isPeerOnline,
+                                    onMentionClick = onMentionClick
                                 )
                             }
                         }
@@ -533,7 +537,9 @@ fun ChatDetailPane(
             },
             onEdit = { newText -> onEditMessage(msg.id, newText) },
             onDeleteConfirm = { onDeleteMessage(msg.id) },
-            onDismiss = { actionTarget = null }
+            onDismiss = { actionTarget = null },
+            onForward = onForwardMessage?.let { fn -> { fn(msg) } },
+            onDownload = onDownloadMedia?.let { fn -> { fn(msg) } }
         )
     }
 }

@@ -55,7 +55,7 @@ export function friendlyFirestoreMessage(err: unknown, path?: string): string {
   const code = (err as { code?: string })?.code;
   if (code === "permission-denied" || message.toLowerCase().includes("permission")) {
     const target = path ? ` (${path})` : "";
-    return `Permission denied${target}. Check your Firestore Security Rules match the KLYRO rules.`;
+    return `You don't have permission for this action${target}. Please try signing in again.`;
   }
   if (code === "unavailable" || message.toLowerCase().includes("offline")) {
     return "You appear to be offline. Messages will sync automatically once reconnected.";

@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.CircularProgressIndicator
@@ -127,7 +128,8 @@ fun VideoMessageCard(
 @Composable
 fun VideoLightboxDialog(
     videoUrl: String,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onDownload: (() -> Unit)? = null
 ) {
     var isBuffering by remember(videoUrl) { mutableStateOf(true) }
     var loadError by remember(videoUrl) { mutableStateOf<String?>(null) }
@@ -195,22 +197,43 @@ fun VideoLightboxDialog(
                 }
             }
 
-            IconButton(
-                onClick = onDismiss,
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
                     .padding(16.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.65f))
-                    .testTag("video_lightbox_close_btn")
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close video player",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(24.dp)
-                )
+                if (onDownload != null) {
+                    IconButton(
+                        onClick = onDownload,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .testTag("video_lightbox_download_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Download video",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.65f))
+                        .testTag("video_lightbox_close_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Close video player",
+                        tint = TextPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
             }
         }
     }

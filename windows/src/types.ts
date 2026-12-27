@@ -266,6 +266,16 @@ export interface WyzeDesktopBridge {
   onOpenConversation: (cb: (conversationId: string) => void) => () => void;
   onBeforeShutdown: (cb: () => void) => () => void;
   onFocusSearch: (cb: () => void) => () => void;
+  onWindowVisibility: (cb: (visible: boolean) => void) => () => void;
+  showIncomingCallPopup: (payload: {
+    callId: string;
+    callerName: string;
+    callerUsername: string;
+    subtitle?: string;
+    initials?: string;
+  }) => void;
+  closeIncomingCallPopup: () => void;
+  onCallPopupAction: (cb: (payload: { action: "answer" | "decline"; callId: string }) => void) => () => void;
   notifyShutdownReady: () => void;
   minimizeWindow: () => void;
   toggleMaximizeWindow: () => void;

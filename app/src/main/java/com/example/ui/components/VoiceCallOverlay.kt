@@ -25,27 +25,35 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,8 +78,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.example.call.CallPhase
 import com.example.call.CallUiState
+import com.example.call.GroupCallParticipant
+import com.example.call.GroupCallUiState
 import com.example.ui.theme.CrimsonPrimary
 import com.example.ui.theme.CrimsonSoft
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -98,33 +111,62 @@ fun VoiceCallOverlay(
     onDecline: () -> Unit,
     onEnd: () -> Unit,
     onToggleMute: () -> Unit,
-    onToggleSpeaker: () -> Unit
+    onToggleSpeaker: () -> Unit,
+    groupCall: GroupCallUiState? = null,
+    availablePeople: List<GroupCallParticipant> = emptyList(),
+    onAcceptGroup: (() -> Unit)? = null,
+    onDeclineGroup: (() -> Unit)? = null,
+    onLeaveGroup: (() -> Unit)? = null,
+    onToggleGroupMute: (() -> Unit)? = null,
+    onToggleGroupSpeaker: (() -> Unit)? = null,
+    onAddParticipant: ((GroupCallParticipant) -> Unit)? = null
 ) {
-    if (call.phase == CallPhase.IDLE) return
+    val isGroup = groupCall != null && groupCall.phase != CallPhase.IDLE
+    val isOneToOne = call.phase != CallPhase.IDLE
+    if (!isOneToOne && !isGroup) return
 
-    var isMinimized by remember(call.callId) { mutableStateOf(false) }
+    val phase = if (isGroup) groupCall!!.phase else call.phase
+    val activeCallId = if (isGroup) groupCall!!.callId else call.callId
+    val displayName = if (isGroup) groupCall!!.groupName.ifBlank { "Group Voice Call" } else call.peerDisplayName.ifBlank { "KLYRO User" }
+    val handleText = if (isGroup) "${groupCall!!.activeUids.size} joined · ${groupCall.participantUids.size} total" else if (call.peerUsername.isNotBlank()) "@${call.peerUsername}" else ""
+    val avatarInitials = if (isGroup) groupCall!!.groupName.take(2).uppercase().ifBlank { "GC" } else call.peerInitials
+    val avatarPhotoUrl = if (isGroup) groupCall!!.groupPhotoUrl else call.peerPhotoUrl
+    val isMuted = if (isGroup) groupCall!!.isMuted else call.isMuted
+    val isSpeakerOn = if (isGroup) groupCall!!.isSpeakerOn else call.isSpeakerOn
+    val durationSec = if (isGroup) groupCall!!.durationSec else call.durationSec
+    val endReason = if (isGroup) groupCall!!.endReason else call.endReason
+
+    val doAccept = { if (isGroup) onAcceptGroup?.invoke() ?: Unit else onAccept() }
+    val doDecline = { if (isGroup) onDeclineGroup?.invoke() ?: Unit else onDecline() }
+    val doEnd = { if (isGroup) onLeaveGroup?.invoke() ?: Unit else onEnd() }
+    val doMute = { if (isGroup) onToggleGroupMute?.invoke() ?: Unit else onToggleMute() }
+    val doSpeaker = { if (isGroup) onToggleGroupSpeaker?.invoke() ?: Unit else onToggleSpeaker() }
+
+    var isMinimized by remember(activeCallId) { mutableStateOf(false) }
+    var showAddPicker by remember(activeCallId) { mutableStateOf(false) }
     var pillOffsetX by remember { mutableFloatStateOf(0f) }
     var pillOffsetY by remember { mutableFloatStateOf(0f) }
 
     // If a call ends, briefly show status or reset cleanly
-    LaunchedEffect(call.phase) {
-        if (call.phase == CallPhase.ENDED) {
+    LaunchedEffect(phase) {
+        if (phase == CallPhase.ENDED) {
             isMinimized = false
+            showAddPicker = false
             pillOffsetX = 0f
             pillOffsetY = 0f
         }
     }
 
-    val statusText = when (call.phase) {
+    val statusText = when (phase) {
         CallPhase.OUTGOING -> "Calling…"
-        CallPhase.INCOMING -> "Incoming voice call"
+        CallPhase.INCOMING -> if (isGroup) "Incoming group call" else "Incoming voice call"
         CallPhase.CONNECTING -> "Connecting…"
-        CallPhase.CONNECTED -> formatCallTimer(call.durationSec)
-        CallPhase.ENDED -> call.endReason ?: "Call ended"
+        CallPhase.CONNECTED -> formatCallTimer(durationSec)
+        CallPhase.ENDED -> endReason ?: "Call ended"
         CallPhase.IDLE -> ""
     }
 
-    val accentColor = when (call.phase) {
+    val accentColor = when (phase) {
         CallPhase.CONNECTED -> SuccessGreen
         CallPhase.ENDED -> Color(0xFF52525B)
         else -> CrimsonPrimary
@@ -133,48 +175,48 @@ fun VoiceCallOverlay(
     val pulse = rememberInfiniteTransition(label = "klyro_call_aura")
     val ring1Scale by pulse.animateFloat(
         initialValue = 1f,
-        targetValue = if (call.phase == CallPhase.ENDED) 1f else 1.48f,
+        targetValue = if (phase == CallPhase.ENDED) 1f else 1.48f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (call.phase == CallPhase.CONNECTED) 2400 else 1400, easing = LinearEasing),
+            animation = tween(if (phase == CallPhase.CONNECTED) 2400 else 1400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ring1_scale"
     )
     val ring1Alpha by pulse.animateFloat(
-        initialValue = if (call.phase == CallPhase.ENDED) 0f else 0.42f,
+        initialValue = if (phase == CallPhase.ENDED) 0f else 0.42f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (call.phase == CallPhase.CONNECTED) 2400 else 1400, easing = LinearEasing),
+            animation = tween(if (phase == CallPhase.CONNECTED) 2400 else 1400, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ring1_alpha"
     )
     val ring2Scale by pulse.animateFloat(
         initialValue = 0.96f,
-        targetValue = if (call.phase == CallPhase.ENDED) 0.96f else 1.26f,
+        targetValue = if (phase == CallPhase.ENDED) 0.96f else 1.26f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (call.phase == CallPhase.CONNECTED) 1800 else 1100, easing = LinearEasing),
+            animation = tween(if (phase == CallPhase.CONNECTED) 1800 else 1100, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ring2_scale"
     )
     val ring2Alpha by pulse.animateFloat(
-        initialValue = if (call.phase == CallPhase.ENDED) 0f else 0.5f,
+        initialValue = if (phase == CallPhase.ENDED) 0f else 0.5f,
         targetValue = 0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(if (call.phase == CallPhase.CONNECTED) 1800 else 1100, easing = LinearEasing),
+            animation = tween(if (phase == CallPhase.CONNECTED) 1800 else 1100, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "ring2_alpha"
     )
 
     // Back minimizes the call instead of locking the user inside it
-    if (!isMinimized && call.phase != CallPhase.ENDED) {
+    if (!isMinimized && phase != CallPhase.ENDED) {
         BackHandler { isMinimized = true }
     }
 
     AnimatedContent(
-        targetState = isMinimized && call.phase != CallPhase.ENDED,
+        targetState = isMinimized && phase != CallPhase.ENDED,
         transitionSpec = { (fadeIn(tween(180)) + scaleIn(initialScale = 0.92f)) togetherWith (fadeOut(tween(140)) + scaleOut(targetScale = 0.94f)) },
         modifier = Modifier
             .fillMaxSize()
@@ -224,8 +266,8 @@ fun VoiceCallOverlay(
                             .background(accentColor)
                     )
                     ChatAvatar(
-                        initials = call.peerInitials,
-                        photoUrl = call.peerPhotoUrl,
+                        initials = avatarInitials,
+                        photoUrl = avatarPhotoUrl,
                         size = 34.dp,
                         accent = true
                     )
@@ -234,22 +276,22 @@ fun VoiceCallOverlay(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = call.peerDisplayName.ifBlank { "Voice Call" },
+                            text = displayName,
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = TextPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (call.phase == CallPhase.INCOMING) "Incoming call · Tap" else "$statusText · Tap to open",
+                            text = if (phase == CallPhase.INCOMING) "Incoming call · Tap" else "$statusText · Tap to open",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                             color = accentColor,
                             maxLines = 1
                         )
                     }
-                    if (call.phase == CallPhase.INCOMING) {
+                    if (phase == CallPhase.INCOMING) {
                         IconButton(
-                            onClick = onAccept,
+                            onClick = doAccept,
                             modifier = Modifier
                                 .size(48.dp)
                                 .padding(4.dp)
@@ -260,23 +302,23 @@ fun VoiceCallOverlay(
                         }
                     } else {
                         IconButton(
-                            onClick = onToggleMute,
+                            onClick = doMute,
                             modifier = Modifier
                                 .size(48.dp)
                                 .padding(4.dp)
                                 .clip(CircleShape)
-                                .background(if (call.isMuted) CrimsonPrimary.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f))
+                                .background(if (isMuted) CrimsonPrimary.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f))
                         ) {
                             Icon(
-                                imageVector = if (call.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                                contentDescription = if (call.isMuted) "Unmute" else "Mute",
+                                imageVector = if (isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                contentDescription = if (isMuted) "Unmute" else "Mute",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
                     IconButton(
-                        onClick = if (call.phase == CallPhase.INCOMING) onDecline else onEnd,
+                        onClick = if (phase == CallPhase.INCOMING) doDecline else doEnd,
                         modifier = Modifier
                             .size(48.dp)
                             .padding(4.dp)
@@ -334,7 +376,7 @@ fun VoiceCallOverlay(
                         .statusBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    if (call.phase != CallPhase.ENDED) {
+                    if (phase != CallPhase.ENDED) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -373,13 +415,13 @@ fun VoiceCallOverlay(
                             .padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Lock,
+                            imageVector = if (isGroup) Icons.Rounded.Groups else Icons.Rounded.Lock,
                             contentDescription = null,
                             tint = CrimsonSoft,
                             modifier = Modifier.size(13.dp)
                         )
                         Text(
-                            text = "KLYRO VOICE",
+                            text = if (isGroup) "GROUP VOICE" else "KLYRO VOICE",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 letterSpacing = 1.2.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -388,7 +430,25 @@ fun VoiceCallOverlay(
                         )
                     }
 
-                    Spacer(Modifier.width(48.dp))
+                    if (phase != CallPhase.ENDED && onAddParticipant != null) {
+                        IconButton(
+                            onClick = { showAddPicker = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.1f))
+                                .testTag("voice_call_add_people_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PersonAdd,
+                                contentDescription = "Add people to call",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(48.dp))
+                    }
                 }
 
                 // Center hero avatar + pulsing rings + peer details
@@ -401,7 +461,7 @@ fun VoiceCallOverlay(
                         .padding(horizontal = 24.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(196.dp)) {
-                        if (call.phase != CallPhase.ENDED) {
+                        if (phase != CallPhase.ENDED) {
                             Box(
                                 modifier = Modifier
                                     .size(132.dp)
@@ -428,8 +488,8 @@ fun VoiceCallOverlay(
                                 .padding(6.dp)
                         ) {
                             ChatAvatar(
-                                initials = call.peerInitials,
-                                photoUrl = call.peerPhotoUrl,
+                                initials = avatarInitials,
+                                photoUrl = avatarPhotoUrl,
                                 size = 118.dp,
                                 accent = true
                             )
@@ -439,16 +499,16 @@ fun VoiceCallOverlay(
                     Spacer(Modifier.height(22.dp))
 
                     Text(
-                        text = call.peerDisplayName.ifBlank { "KLYRO User" },
+                        text = displayName,
                         style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                         color = TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (call.peerUsername.isNotBlank()) {
+                    if (handleText.isNotBlank()) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "@${call.peerUsername}",
+                            text = handleText,
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextTertiary
                         )
@@ -472,13 +532,49 @@ fun VoiceCallOverlay(
                                 .background(accentColor)
                         )
                         Text(
-                            text = when (call.phase) {
+                            text = when (phase) {
                                 CallPhase.CONNECTED -> "Connected · $statusText"
                                 else -> statusText
                             },
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (call.phase == CallPhase.CONNECTED) SuccessGreen else if (call.phase == CallPhase.ENDED) TextSecondary else CrimsonSoft
+                            color = if (phase == CallPhase.CONNECTED) SuccessGreen else if (phase == CallPhase.ENDED) TextSecondary else CrimsonSoft
                         )
+                    }
+
+                    if (isGroup && groupCall!!.participantUids.isNotEmpty()) {
+                        Spacer(Modifier.height(16.dp))
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(groupCall.participantUids, key = { it }) { uid ->
+                                val active = uid in groupCall.activeUids
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (active) SuccessGreen.copy(alpha = 0.15f) else Color.White.copy(alpha = 0.08f))
+                                        .border(
+                                            1.dp,
+                                            if (active) SuccessGreen.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.12f),
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                        .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    ChatAvatar(
+                                        initials = groupCall.memberInitials[uid] ?: "?",
+                                        photoUrl = groupCall.memberPhotos[uid],
+                                        size = 24.dp
+                                    )
+                                    Text(
+                                        text = groupCall.memberNames[uid] ?: "Member",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (active) SuccessGreen else TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -490,7 +586,7 @@ fun VoiceCallOverlay(
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp, vertical = 42.dp)
                 ) {
-                    when (call.phase) {
+                    when (phase) {
                         CallPhase.INCOMING -> {
                             Row(
                                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -509,7 +605,7 @@ fun VoiceCallOverlay(
                                     contentColor = Color.White,
                                     sizeDp = 66,
                                     testTag = "voice_call_decline_btn",
-                                    onClick = onDecline
+                                    onClick = doDecline
                                 )
                                 LabeledCallButton(
                                     icon = Icons.Rounded.ChatBubble,
@@ -527,7 +623,7 @@ fun VoiceCallOverlay(
                                     contentColor = Color.White,
                                     sizeDp = 66,
                                     testTag = "voice_call_accept_btn",
-                                    onClick = onAccept
+                                    onClick = doAccept
                                 )
                             }
                         }
@@ -546,22 +642,22 @@ fun VoiceCallOverlay(
                                     .padding(horizontal = 16.dp, vertical = 20.dp)
                             ) {
                                 LabeledCallButton(
-                                    icon = if (call.isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
-                                    label = if (call.isMuted) "Muted" else "Mute",
-                                    containerColor = if (call.isMuted) Color.White else Color.White.copy(alpha = 0.12f),
-                                    contentColor = if (call.isMuted) Color.Black else Color.White,
+                                    icon = if (isMuted) Icons.Rounded.MicOff else Icons.Rounded.Mic,
+                                    label = if (isMuted) "Muted" else "Mute",
+                                    containerColor = if (isMuted) Color.White else Color.White.copy(alpha = 0.12f),
+                                    contentColor = if (isMuted) Color.Black else Color.White,
                                     sizeDp = 54,
                                     testTag = "voice_call_mute_btn",
-                                    onClick = onToggleMute
+                                    onClick = doMute
                                 )
                                 LabeledCallButton(
                                     icon = Icons.Rounded.VolumeUp,
                                     label = "Speaker",
-                                    containerColor = if (call.isSpeakerOn) Color.White else Color.White.copy(alpha = 0.12f),
-                                    contentColor = if (call.isSpeakerOn) Color.Black else Color.White,
+                                    containerColor = if (isSpeakerOn) Color.White else Color.White.copy(alpha = 0.12f),
+                                    contentColor = if (isSpeakerOn) Color.Black else Color.White,
                                     sizeDp = 54,
                                     testTag = "voice_call_speaker_btn",
-                                    onClick = onToggleSpeaker
+                                    onClick = doSpeaker
                                 )
                                 LabeledCallButton(
                                     icon = Icons.Rounded.ChatBubble,
@@ -579,8 +675,75 @@ fun VoiceCallOverlay(
                                     contentColor = Color.White,
                                     sizeDp = 62,
                                     testTag = "voice_call_end_btn",
-                                    onClick = onEnd
+                                    onClick = doEnd
                                 )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddPicker && onAddParticipant != null) {
+        val currentMemberUids = if (isGroup) groupCall!!.participantUids.toSet() else setOf(call.peerUid)
+        val invitable = availablePeople.filter { it.uid.isNotBlank() && it.uid !in currentMemberUids }
+        Dialog(onDismissRequest = { showAddPicker = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(ObsidianSurface)
+                    .border(1.dp, ObsidianBorder, RoundedCornerShape(22.dp))
+                    .padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Add people to call",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary
+                    )
+                    IconButton(onClick = { showAddPicker = false }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextSecondary)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (invitable.isEmpty()) {
+                    Text(
+                        text = "No more contacts available to add.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.heightIn(max = 280.dp)
+                    ) {
+                        items(invitable, key = { it.uid }) { person ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(ObsidianSurfaceElevated.copy(alpha = 0.75f))
+                                    .clickable {
+                                        onAddParticipant(person)
+                                        showAddPicker = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                ChatAvatar(initials = person.initials, photoUrl = person.photoUrl, size = 36.dp)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(person.displayName, style = MaterialTheme.typography.bodyMedium, color = TextPrimary, maxLines = 1)
+                                    Text("@${person.username}", style = MaterialTheme.typography.labelSmall, color = CrimsonSoft, maxLines = 1)
+                                }
+                                Icon(Icons.Rounded.PersonAdd, contentDescription = "Add", tint = SuccessGreen, modifier = Modifier.size(18.dp))
                             }
                         }
                     }

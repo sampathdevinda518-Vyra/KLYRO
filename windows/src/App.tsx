@@ -59,13 +59,29 @@ import {
   updateProfilePhoto
 } from "./services/chatService";
 import { desktopBridge } from "./services/desktopBridge";
-import { ensureDeviceIdentity } from "./services/mediaCrypto";
+import {
+  ensureDeviceIdentity,
+  fetchAndDecryptMediaBytes,
+  uint8ToBase64
+} from "./services/mediaCrypto";
+import {
+  encryptVoiceBase64,
+  uploadEncryptedFile,
+  uploadEncryptedPhoto,
+  uploadEncryptedVideo
+} from "./services/mediaService";
 import { playMessageChime } from "./services/soundService";
 import {
   DesktopVoiceCallController,
   IDLE_CALL_STATE,
   type CallUiState
 } from "./services/voiceCallService";
+import {
+  DesktopGroupCallController,
+  IDLE_GROUP_CALL_STATE,
+  type GroupCallParticipant,
+  type GroupCallUiState
+} from "./services/groupCallService";
 import { AuthScreen } from "./components/AuthScreen";
 import { OnboardingScreen } from "./components/OnboardingScreen";
 import { ChatWorkspace } from "./components/ChatWorkspace";
@@ -130,6 +146,7 @@ export const App: React.FC = () => {
   const [viewedProfile, setViewedProfile] = useState<ViewedUserProfile | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [callState, setCallState] = useState<CallUiState>(IDLE_CALL_STATE);
+  const [groupCallState, setGroupCallState] = useState<GroupCallUiState>(IDLE_GROUP_CALL_STATE);
 
   const [lookupResult, setLookupResult] = useState<DirectoryEntry | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -138,6 +155,9 @@ export const App: React.FC = () => {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const callControllerRef = useRef<DesktopVoiceCallController | null>(null);
+  const groupCallControllerRef = useRef<DesktopGroupCallController | null>(null);
+  const callStateRef = useRef<CallUiState>(IDLE_CALL_STATE);
+  const groupCallStateRef = useRef<GroupCallUiState>(IDLE_GROUP_CALL_STATE);
   const toastTimerRef = useRef<number | null>(null);
   const activeThreadRef = useRef<{ kind: "DM" | "GROUP" | null; id: string | null }>({
     kind: null,
@@ -150,6 +170,8 @@ export const App: React.FC = () => {
   const messageCacheRef = useRef<Record<string, ChatMessage[]>>({});
 
   activeThreadRef.current = { kind: activeThreadKind, id: activeThreadId };
+  callStateRef.current = callState;
+  groupCallStateRef.current = groupCallState;
 
   const selectDM = (convId: string) => {
     setActiveThreadKind("DM");
@@ -273,24 +295,62 @@ export const App: React.FC = () => {
     return observeCallLogs(authUser.uid, (list) => setCallLogs(list));
   }, [authUser?.uid, profile?.userId]);
 
-  // FIXED PC Online Presence: keep broadcasting online every 25s while KLYRO is open
-  // (even when minimized to tray or unfocused), and immediately refresh on focus/visibility/network.
+  // PC Online Presence: go Offline immediately when minimized/hidden; resume Online + 25s heartbeat when restored/visible.
   useEffect(() => {
     if (!authUser || !profile) return;
-    const pingOnline = () => {
+    let isWindowVisible = document.visibilityState === "visible";
+    let heartbeatId: number | null = null;
+
+    const stopHeartbeat = () => {
+      if (heartbeatId !== null) {
+        clearInterval(heartbeatId);
+        heartbeatId = null;
+      }
+    };
+
+    const startHeartbeat = () => {
+      stopHeartbeat();
       setPresence(true).catch(() => {});
+      heartbeatId = window.setInterval(() => {
+        if (isWindowVisible) setPresence(true).catch(() => {});
+      }, 25_000);
     };
 
-    touchLastSeen();
-    pingOnline();
+    const setWindowVisibleState = (visible: boolean) => {
+      if (isWindowVisible === visible && (visible ? heartbeatId !== null : heartbeatId === null)) {
+        return;
+      }
+      isWindowVisible = visible;
+      if (visible) {
+        touchLastSeen();
+        startHeartbeat();
+      } else {
+        stopHeartbeat();
+        setPresence(false).catch(() => {});
+      }
+    };
 
-    const heartbeatId = window.setInterval(pingOnline, 25_000);
+    if (isWindowVisible) {
+      touchLastSeen();
+      startHeartbeat();
+    } else {
+      setPresence(false).catch(() => {});
+    }
+
+    const unsubWinVis = desktopBridge.onWindowVisibility((visible) => {
+      setWindowVisibleState(visible);
+    });
     const onVisibility = () => {
-      if (document.visibilityState === "visible") pingOnline();
+      setWindowVisibleState(document.visibilityState === "visible");
     };
-    const onFocus = () => pingOnline();
-    const onNetworkOnline = () => pingOnline();
+    const onFocus = () => {
+      if (document.visibilityState === "visible") setWindowVisibleState(true);
+    };
+    const onNetworkOnline = () => {
+      if (isWindowVisible) setPresence(true).catch(() => {});
+    };
     const onUnload = () => {
+      stopHeartbeat();
       setPresence(false).catch(() => {});
     };
 
@@ -301,7 +361,8 @@ export const App: React.FC = () => {
     window.addEventListener("pagehide", onUnload);
 
     return () => {
-      clearInterval(heartbeatId);
+      stopHeartbeat();
+      unsubWinVis();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("online", onNetworkOnline);
@@ -517,17 +578,29 @@ export const App: React.FC = () => {
     );
   }, [authUser?.uid, profile?.userId, storyPeerUidsKey]);
 
-  // Audio-only WebRTC voice call controller
+  // Audio-only WebRTC 1-on-1 & Group voice call controllers + native always-on-top incoming call popup
   useEffect(() => {
     if (!authUser || !profile) {
       callControllerRef.current?.dispose();
       callControllerRef.current = null;
+      groupCallControllerRef.current?.dispose();
+      groupCallControllerRef.current = null;
       setCallState(IDLE_CALL_STATE);
+      setGroupCallState(IDLE_GROUP_CALL_STATE);
+      desktopBridge.closeIncomingCallPopup();
       return;
     }
+
     const controller = new DesktopVoiceCallController({
       onStateChange: (next) => setCallState(next),
       onIncomingNotify: (call) => {
+        desktopBridge.showIncomingCallPopup({
+          callId: call.id,
+          callerName: call.callerDisplayName || `@${call.callerUsername}`,
+          callerUsername: call.callerUsername || "user",
+          subtitle: "Incoming voice call",
+          initials: call.callerInitials || "KL"
+        });
         const windowHidden = document.visibilityState !== "visible" || !document.hasFocus();
         if (settings.notificationsEnabled && windowHidden) {
           desktopBridge.showNotification({
@@ -541,13 +614,61 @@ export const App: React.FC = () => {
     });
     controller.attachAudioElement(remoteAudioRef.current);
     callControllerRef.current = controller;
-    const unsub = controller.observeIncomingCalls(authUser.uid);
+    const unsub1to1 = controller.observeIncomingCalls(authUser.uid);
+
+    const groupController = new DesktopGroupCallController({
+      onStateChange: (next) => setGroupCallState(next),
+      onIncomingNotify: (gCall) => {
+        desktopBridge.showIncomingCallPopup({
+          callId: gCall.id,
+          callerName: gCall.groupName || "Group Voice Call",
+          callerUsername: "group",
+          subtitle: `Group call · ${gCall.participantUids.length} members`,
+          initials: (gCall.groupName || "GC").slice(0, 2).toUpperCase()
+        });
+        const windowHidden = document.visibilityState !== "visible" || !document.hasFocus();
+        if (settings.notificationsEnabled && windowHidden) {
+          desktopBridge.showNotification({
+            conversationId: gCall.groupId || gCall.id,
+            title: gCall.groupName || "Group Voice Call",
+            body: "Incoming group voice call"
+          });
+        }
+      },
+      onError: (msg) => showToast(msg)
+    });
+    groupCallControllerRef.current = groupController;
+    const unsubGroup = groupController.observeIncomingGroupCalls(authUser.uid);
+
+    const unsubPopupAction = desktopBridge.onCallPopupAction(({ action, callId }) => {
+      const isGroup = groupCallStateRef.current.phase === "incoming" && groupCallStateRef.current.callId === callId;
+      if (isGroup) {
+        if (action === "answer") groupCallControllerRef.current?.acceptIncoming();
+        else groupCallControllerRef.current?.declineIncoming();
+      } else {
+        if (action === "answer") callControllerRef.current?.acceptIncomingCall();
+        else callControllerRef.current?.declineIncomingCall();
+      }
+      desktopBridge.closeIncomingCallPopup();
+    });
+
     return () => {
-      unsub();
+      unsub1to1();
+      unsubGroup();
+      unsubPopupAction();
       controller.dispose();
+      groupController.dispose();
       callControllerRef.current = null;
+      groupCallControllerRef.current = null;
+      desktopBridge.closeIncomingCallPopup();
     };
   }, [authUser?.uid, profile?.userId, settings.notificationsEnabled]);
+
+  useEffect(() => {
+    if (callState.phase !== "incoming" && groupCallState.phase !== "incoming") {
+      desktopBridge.closeIncomingCallPopup();
+    }
+  }, [callState.phase, groupCallState.phase]);
 
   const activeConv =
     activeThreadKind === "DM" && activeThreadId
@@ -584,9 +705,116 @@ export const App: React.FC = () => {
     setShowSettings(false);
     callControllerRef.current?.endCurrentCall();
     callControllerRef.current?.dispose();
+    groupCallControllerRef.current?.leaveCall();
+    groupCallControllerRef.current?.dispose();
     await setPresence(false);
     if (auth) await signOut(auth);
   };
+
+  const handleForwardMessage = async (
+    msg: ChatMessage,
+    target: { kind: "DM"; conv: Conversation } | { kind: "GROUP"; group: GroupChat }
+  ) => {
+    if (!profile) return;
+    try {
+      const targetId = target.kind === "DM" ? target.conv.id : target.group.id;
+      const sourceChatId = activeThreadId || targetId;
+      const usernames =
+        target.kind === "DM"
+          ? [profile.username, peerOf(target.conv, profile.userId).username]
+          : target.group.memberUids
+              .map((uid) => (uid === profile.userId ? profile.username : target.group.members?.[uid]?.username || ""))
+              .filter(Boolean);
+
+      if (msg.messageType === "TEXT" && msg.text) {
+        if (target.kind === "DM") await sendTextMessage(target.conv, profile, msg.text, null);
+        else await sendGroupTextMessage(target.group, profile, msg.text, null);
+        showToast("Message forwarded!");
+        return;
+      }
+
+      const peerDevices = await getE2eeDevicesForUsernames(usernames);
+      if (msg.messageType === "IMAGE") {
+        const src = msg.imageUrl || msg.imageBase64;
+        if (!src) throw new Error("Missing image data.");
+        if (msg.isEncrypted) {
+          const dec = await fetchAndDecryptMediaBytes(
+            `fwd_${msg.id}`,
+            src,
+            sourceChatId,
+            profile.userId,
+            msg.encKeys,
+            msg.encMime || "image/jpeg"
+          );
+          if (!dec) throw new Error("Could not decrypt image to forward.");
+          const f = new File([dec.bytes as unknown as BlobPart], msg.encFileName || "photo.jpg", { type: dec.mime || "image/jpeg" });
+          const up = await uploadEncryptedPhoto(f, targetId, profile.userId, peerDevices);
+          if (target.kind === "DM") await sendImageMessage(target.conv, profile, { ...up, caption: msg.text }, null);
+          else await sendGroupImageMessage(target.group, profile, { ...up, caption: msg.text }, null);
+        } else {
+          if (target.kind === "DM") await sendImageMessage(target.conv, profile, { imageUrl: msg.imageUrl, imageBase64: msg.imageBase64, mime: msg.imageMime || "image/jpeg", caption: msg.text }, null);
+          else await sendGroupImageMessage(target.group, profile, { imageUrl: msg.imageUrl, imageBase64: msg.imageBase64, mime: msg.imageMime || "image/jpeg", caption: msg.text }, null);
+        }
+      } else if (msg.messageType === "VIDEO" && msg.videoUrl) {
+        if (msg.isEncrypted) {
+          const dec = await fetchAndDecryptMediaBytes(`fwd_${msg.id}`, msg.videoUrl, sourceChatId, profile.userId, msg.encKeys, msg.encMime || "video/mp4");
+          if (!dec) throw new Error("Could not decrypt video to forward.");
+          const f = new File([dec.bytes as unknown as BlobPart], msg.encFileName || "video.mp4", { type: dec.mime || "video/mp4" });
+          const up = await uploadEncryptedVideo(f, targetId, profile.userId, peerDevices);
+          if (target.kind === "DM") await sendVideoMessage(target.conv, profile, { ...up, caption: msg.text }, null);
+          else await sendGroupVideoMessage(target.group, profile, { ...up, caption: msg.text }, null);
+        } else {
+          if (target.kind === "DM") await sendVideoMessage(target.conv, profile, { videoUrl: msg.videoUrl, videoMime: msg.videoMime || "video/mp4", videoDurationMs: msg.videoDurationMs || 0, caption: msg.text }, null);
+          else await sendGroupVideoMessage(target.group, profile, { videoUrl: msg.videoUrl, videoMime: msg.videoMime || "video/mp4", videoDurationMs: msg.videoDurationMs || 0, caption: msg.text }, null);
+        }
+      } else if (msg.messageType === "FILE" && msg.fileUrl) {
+        if (msg.isEncrypted) {
+          const dec = await fetchAndDecryptMediaBytes(`fwd_${msg.id}`, msg.fileUrl, sourceChatId, profile.userId, msg.encKeys, msg.encMime || msg.fileMime || "application/octet-stream");
+          if (!dec) throw new Error("Could not decrypt file to forward.");
+          const f = new File([dec.bytes as unknown as BlobPart], msg.fileName || msg.encFileName || "file", { type: dec.mime || "application/octet-stream" });
+          const up = await uploadEncryptedFile(f, targetId, profile.userId, peerDevices);
+          if (target.kind === "DM") await sendFileMessage(target.conv, profile, { ...up, caption: msg.text }, null);
+          else await sendGroupFileMessage(target.group, profile, { ...up, caption: msg.text }, null);
+        } else {
+          if (target.kind === "DM") await sendFileMessage(target.conv, profile, { fileUrl: msg.fileUrl, fileName: msg.fileName || "file", fileMime: msg.fileMime || "application/octet-stream", fileSize: msg.fileSize || 0, caption: msg.text }, null);
+          else await sendGroupFileMessage(target.group, profile, { fileUrl: msg.fileUrl, fileName: msg.fileName || "file", fileMime: msg.fileMime || "application/octet-stream", fileSize: msg.fileSize || 0, caption: msg.text }, null);
+        }
+      } else if (msg.messageType === "VOICE" && msg.audioBase64) {
+        if (msg.isEncrypted) {
+          const dec = await fetchAndDecryptMediaBytes(`fwd_${msg.id}`, msg.audioBase64, sourceChatId, profile.userId, msg.encKeys, msg.encMime || "audio/mp4");
+          if (!dec) throw new Error("Could not decrypt voice note to forward.");
+          const enc = await encryptVoiceBase64(uint8ToBase64(dec.bytes), dec.mime || "audio/mp4", targetId, profile.userId, peerDevices);
+          if (target.kind === "DM") await sendVoiceMessage(target.conv, profile, enc.audioBase64, msg.audioDurationMs || 0, msg.waveform || [], null, enc);
+          else await sendGroupVoiceMessage(target.group, profile, enc.audioBase64, msg.audioDurationMs || 0, msg.waveform || [], null, enc);
+        } else {
+          if (target.kind === "DM") await sendVoiceMessage(target.conv, profile, msg.audioBase64, msg.audioDurationMs || 0, msg.waveform || [], null);
+          else await sendGroupVoiceMessage(target.group, profile, msg.audioBase64, msg.audioDurationMs || 0, msg.waveform || [], null);
+        }
+      }
+      showToast("Forwarded!");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not forward message.");
+    }
+  };
+
+  const availableCallPeople: GroupCallParticipant[] = profile
+    ? Array.from(
+        new Map(
+          [
+            ...conversations.map((c) => {
+              const p = peerOf(c, profile.userId);
+              return [p.uid, { uid: p.uid, displayName: p.displayName, username: p.username, initials: p.initials, photoUrl: p.photoUrl }] as const;
+            }),
+            ...friendships
+              .filter((f) => f.status === "ACCEPTED")
+              .map((f) => {
+                const p = friendshipPeer(f, profile.userId);
+                return [p.uid, { uid: p.uid, displayName: p.displayName, username: p.username, initials: p.initials, photoUrl: p.photoUrl }] as const;
+              })
+          ].filter(([uid]) => Boolean(uid) && uid !== profile.userId)
+        ).values()
+      )
+    : [];
 
   return (
     <div className={`wyze-bg mode-${settings.visualMode}`}>
@@ -769,7 +997,15 @@ export const App: React.FC = () => {
                 showToast(friendlyFirestoreMessage(err, "calls"));
               }
             }}
-            callActive={callState.phase !== "idle"}
+            onStartGroupCall={(group) => {
+              if (callState.phase !== "idle") {
+                showToast("End current call first.");
+                return;
+              }
+              groupCallControllerRef.current?.startFromGroup(profile, group);
+            }}
+            onForwardMessage={handleForwardMessage}
+            callActive={callState.phase !== "idle" || groupCallState.phase !== "idle"}
             onNotify={showToast}
             onSignOut={handleSignOut}
           />
@@ -925,7 +1161,7 @@ export const App: React.FC = () => {
               }
               onOpenFriends={() => setShowFriends(true)}
               onMessage={
-                !viewedProfile.isMe && viewedProfile.canStartChat
+                !viewedProfile.isMe
                   ? async () => {
                       try {
                         const convId = await startOrOpenConversation(profile, {
@@ -943,6 +1179,7 @@ export const App: React.FC = () => {
                     }
                   : undefined
               }
+              onNotify={showToast}
               onClose={() => setViewedProfile(null)}
             />
           )}
@@ -1006,10 +1243,38 @@ export const App: React.FC = () => {
 
       <VoiceCallOverlay
         call={callState}
+        groupCall={groupCallState}
+        availablePeople={availableCallPeople}
         onAccept={() => callControllerRef.current?.acceptIncomingCall()}
         onDecline={() => callControllerRef.current?.declineIncomingCall()}
         onEnd={() => callControllerRef.current?.endCurrentCall()}
         onToggleMute={() => callControllerRef.current?.toggleMute()}
+        onAcceptGroup={() => groupCallControllerRef.current?.acceptIncoming()}
+        onDeclineGroup={() => groupCallControllerRef.current?.declineIncoming()}
+        onLeaveGroup={() => groupCallControllerRef.current?.leaveCall()}
+        onToggleGroupMute={() => groupCallControllerRef.current?.toggleMute()}
+        onAddParticipant={(person) => {
+          if (!profile) return;
+          if (groupCallState.phase !== "idle" && groupCallState.phase !== "ended") {
+            groupCallControllerRef.current?.inviteParticipant(person);
+            showToast(`Invited ${person.displayName} to the call!`);
+          } else if (callState.phase !== "idle" && callState.peerUid) {
+            const currentPeer: GroupCallParticipant = {
+              uid: callState.peerUid,
+              displayName: callState.peerDisplayName,
+              username: callState.peerUsername,
+              initials: callState.peerInitials,
+              photoUrl: callState.peerPhotoUrl
+            };
+            callControllerRef.current?.endCurrentCall();
+            groupCallControllerRef.current?.startAdHocGroupCall(
+              profile,
+              `${currentPeer.displayName}, ${person.displayName}`,
+              [currentPeer, person]
+            );
+            showToast(`Started group call with ${person.displayName}!`);
+          }
+        }}
       />
 
       {toast && <div className="toast">{toast}</div>}

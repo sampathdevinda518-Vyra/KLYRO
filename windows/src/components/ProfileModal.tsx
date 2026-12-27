@@ -1,14 +1,14 @@
 import React, { useState } from "react";
 import {
-  MatCalendarToday,
+  MatAlternateEmail,
   MatChatBubble,
   MatClose,
+  MatContentCopy,
   MatEmail,
   MatGroups
 } from "./MaterialIcons";
 import { Avatar } from "./Avatar";
 import {
-  formatMemberSince,
   formatPresenceLabel,
   isEffectivelyOnline,
   type UserPresence,
@@ -23,6 +23,7 @@ interface ProfileModalProps {
   pendingFriendRequestsCount?: number;
   onOpenFriends?: () => void;
   onMessage?: () => void;
+  onNotify?: (msg: string) => void;
   onClose: () => void;
 }
 
@@ -34,9 +35,15 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   pendingFriendRequestsCount = 0,
   onOpenFriends,
   onMessage,
+  onNotify,
   onClose
 }) => {
   const [zoomPhoto, setZoomPhoto] = useState(false);
+  const copyUsername = () => {
+    const tag = `@${profile.username}`;
+    navigator.clipboard?.writeText(tag).catch(() => {});
+    onNotify?.(`Copied ${tag}`);
+  };
   const online = isEffectivelyOnline(presence, nowMs);
   const presenceLabel = profile.isMe
     ? "Online (You)"
@@ -95,7 +102,27 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
         <div>
           <h2 style={{ margin: 0, fontSize: 21, fontWeight: 700 }}>{profile.displayName}</h2>
-          <div style={{ fontSize: 14, color: "#FCA5A5", marginTop: 3 }}>@{profile.username}</div>
+          <button
+            type="button"
+            onClick={copyUsername}
+            title="Click to copy username"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: 5,
+              marginTop: 4,
+              padding: "3px 10px",
+              borderRadius: 999,
+              border: "none",
+              background: "rgba(252,165,165,0.08)",
+              color: "#FCA5A5",
+              fontSize: 13.5,
+              cursor: "pointer"
+            }}
+          >
+            <span>@{profile.username}</span>
+            <MatContentCopy size={13} color="#FCA5A5" />
+          </button>
         </div>
 
         <div
@@ -143,10 +170,27 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <span style={{ color: "#F4F4F5" }}>{profile.email}</span>
             </div>
           )}
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6 }}>
-            <MatCalendarToday size={14} color="#FCA5A5" />
-            <span>{formatMemberSince(profile.createdAt)}</span>
-          </div>
+          <button
+            type="button"
+            onClick={copyUsername}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 7,
+              width: "100%",
+              background: "transparent",
+              border: "none",
+              color: "#F4F4F5",
+              fontSize: 13,
+              cursor: "pointer",
+              padding: "4px 0"
+            }}
+          >
+            <MatAlternateEmail size={14} color="#FCA5A5" />
+            <span>@{profile.username}</span>
+            <MatContentCopy size={13} color="#A1A1AA" />
+          </button>
         </div>
 
         {profile.isMe && onOpenFriends && (
@@ -185,7 +229,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </button>
         )}
 
-        {!profile.isMe && profile.canStartChat && onMessage && (
+        {!profile.isMe && onMessage && (
           <button
             type="button"
             className="btn btn-primary"
@@ -196,7 +240,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             }}
           >
             <MatChatBubble size={17} />
-            Message @{profile.username}
+            Send Message
           </button>
         )}
       </div>

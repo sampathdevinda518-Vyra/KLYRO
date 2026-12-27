@@ -82,39 +82,6 @@ import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
-private val FIRESTORE_RULES_SNIPPET = """
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /users/{userId} {
-      allow get, create, update: if request.auth != null && request.auth.uid == userId;
-    }
-    match /directory/{username} {
-      allow get: if request.auth != null;
-      allow create, update, delete: if request.auth != null;
-    }
-    match /conversations/{conversationId} {
-      allow get: if request.auth != null &&
-        (resource == null || request.auth.uid in resource.data.participantUids);
-      allow list: if request.auth != null &&
-        request.auth.uid in resource.data.participantUids;
-      allow create, update: if request.auth != null;
-      match /messages/{messageId} {
-        allow get, list: if request.auth != null &&
-          request.auth.uid in resource.data.participantUids;
-        allow create: if request.auth != null &&
-          request.resource.data.senderId == request.auth.uid;
-        allow delete: if request.auth != null &&
-          resource.data.senderId == request.auth.uid;
-      }
-    }
-    match /presence/{userId} {
-      allow get: if request.auth != null;
-      allow create, update: if request.auth != null && request.auth.uid == userId;
-    }
-  }
-}
-""".trimIndent()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -139,7 +106,6 @@ fun ProfileSettingsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var displayName by remember(profile.userId, profile.displayName) { mutableStateOf(profile.displayName) }
     var username by remember(profile.userId, profile.username) { mutableStateOf(profile.username) }
-    var showRulesSnippet by remember { mutableStateOf(false) }
 
     val avatarPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -459,84 +425,6 @@ fun ProfileSettingsSheet(
                     ),
                     modifier = Modifier.testTag("toggle_bg_alerts_switch")
                 )
-            }
-
-            HorizontalDivider(color = ObsidianBorder)
-
-            // Copyable Firestore Security Rules Reference
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(ObsidianBg.copy(alpha = 0.65f))
-                    .border(1.dp, ObsidianBorder, RoundedCornerShape(14.dp))
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showRulesSnippet = !showRulesSnippet }
-                        .padding(horizontal = 14.dp, vertical = 12.dp)
-                        .testTag("toggle_firestore_rules_btn")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.Security, contentDescription = null, tint = CrimsonSoft, modifier = Modifier.size(18.dp))
-                        Text(
-                            text = "Firestore Security Rules Reference",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary
-                        )
-                    }
-                    Icon(
-                        imageVector = if (showRulesSnippet) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (showRulesSnippet) "Collapse rules" else "Expand rules",
-                        tint = TextSecondary
-                    )
-                }
-                AnimatedVisibility(visible = showRulesSnippet) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 14.dp)
-                    ) {
-                        Text(
-                            text = "Your app uses strict authenticated participant rules. If you manage your own Firebase project, paste these rules in Firebase Console → Firestore Database → Rules.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        Text(
-                            text = FIRESTORE_RULES_SNIPPET,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp
-                            ),
-                            color = TextPrimary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(ObsidianBg)
-                                .border(1.dp, ObsidianBorder, RoundedCornerShape(10.dp))
-                                .padding(10.dp)
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Firestore Rules", FIRESTORE_RULES_SNIPPET))
-                                onCopiedNotice("Firestore rules copied to clipboard.")
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("copy_rules_btn")
-                        ) {
-                            Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = CrimsonSoft, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.size(8.dp))
-                            Text("Copy Rules Snippet", color = TextPrimary)
-                        }
-                    }
-                }
             }
 
             Spacer(Modifier.height(4.dp))

@@ -4,14 +4,15 @@ import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.PropertyName
 
 enum class VisualMode(
     val label: String,
     val description: String
 ) {
-    PERFORMANCE("Performance", "Flat obsidian, zero animations for max speed & battery life"),
-    BALANCED("Balanced", "Subtle red/black ambient glow and light glass panels"),
-    APPEARANCE("Appearance", "Full dynamic crimson glow shift and richer glass cards")
+    PERFORMANCE("Performance", "1GB–2GB RAM · Flat obsidian, zero animations for max speed & battery life"),
+    BALANCED("Balanced", "4GB–6GB RAM · Smooth subtle crimson glow & light glass panels (recommended)"),
+    APPEARANCE("Appearance", "6GB+ RAM · Full dynamic crimson glow shift and richer glass cards")
 }
 
 enum class MessageType {
@@ -227,13 +228,17 @@ data class ChatMessage(
     val fileName: String? = null,
     val fileMime: String? = null,
     val fileSize: Long? = null,
-    val isEncrypted: Boolean = false,
+    @get:PropertyName("isEncrypted")
+    @set:PropertyName("isEncrypted")
+    var isEncrypted: Boolean = false,
     val encVersion: Int? = null,
     val encMime: String? = null,
     val encFileName: String? = null,
     val encSize: Long? = null,
     val encKeys: Map<String, Map<String, String>> = emptyMap(),
-    val isDeleted: Boolean = false,
+    @get:PropertyName("isDeleted")
+    @set:PropertyName("isDeleted")
+    var isDeleted: Boolean = false,
     val editedAt: Timestamp? = null,
     val reactions: Map<String, String> = emptyMap(),
     val replyToId: String? = null,
@@ -503,6 +508,8 @@ object ChatHelpers {
 data class UserPresence(
     @DocumentId val docId: String = "",
     val userId: String = "",
-    val isOnline: Boolean = false,
+    @get:PropertyName("isOnline")
+    @set:PropertyName("isOnline")
+    var isOnline: Boolean = false,
     val lastSeen: Timestamp? = null
 )

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PersonSearch
 import androidx.compose.material.icons.rounded.Search
@@ -82,7 +83,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 
-private enum class ChatFilterTab { ALL, GROUPS }
+private enum class ChatFilterTab { ALL, UNREAD, GROUPS }
 
 @Composable
 fun ConversationsPane(
@@ -111,7 +112,12 @@ fun ConversationsPane(
 ) {
     val visualMode = LocalVisualMode.current
     var showSearch by remember { mutableStateOf(false) }
-    val activeFilter = if (showGroupsSelected) ChatFilterTab.GROUPS else ChatFilterTab.ALL
+    var showUnreadOnly by remember { mutableStateOf(false) }
+    val activeFilter = when {
+        showGroupsSelected -> ChatFilterTab.GROUPS
+        showUnreadOnly -> ChatFilterTab.UNREAD
+        else -> ChatFilterTab.ALL
+    }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(showSearch) {
@@ -302,9 +308,15 @@ fun ConversationsPane(
 
             Spacer(Modifier.height(10.dp))
 
-            // Pill filter row matching Screenshot (27): [ All ] [ Group ]
+            // Pill filter row: [ All ] [ Unread ] [ Group ]
             val allGroups = (groupsState as? UiState.Success)?.data ?: emptyList()
-            val groupUnreadTotal = allGroups.sumOf { it.unreadCountFor(profile.userId) }
+            val allConversations = (conversationsState as? UiState.Success)?.data ?: emptyList()
+            val dmUnreadChats = remember(allConversations, profile.userId) {
+                allConversations.count { it.unreadCountFor(profile.userId) > 0 }
+            }
+            val groupUnreadTotal = remember(allGroups, profile.userId) {
+                allGroups.sumOf { it.unreadCountFor(profile.userId) }
+            }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -314,8 +326,28 @@ fun ConversationsPane(
                     label = "All",
                     selected = activeFilter == ChatFilterTab.ALL,
                     leadingIcon = {},
-                    onClick = { onShowGroupsSelectedChange(false) },
+                    onClick = {
+                        showUnreadOnly = false
+                        onShowGroupsSelectedChange(false)
+                    },
                     testTag = "filter_all_chats"
+                )
+                FilterPill(
+                    label = if (dmUnreadChats > 0) "Unread ($dmUnreadChats)" else "Unread",
+                    selected = activeFilter == ChatFilterTab.UNREAD,
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.MarkChatUnread,
+                            contentDescription = null,
+                            tint = if (activeFilter == ChatFilterTab.UNREAD) Color.White else TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    onClick = {
+                        showUnreadOnly = true
+                        onShowGroupsSelectedChange(false)
+                    },
+                    testTag = "filter_unread_chats"
                 )
                 FilterPill(
                     label = if (groupUnreadTotal > 0) "Group ($groupUnreadTotal)" else "Group",
@@ -328,7 +360,10 @@ fun ConversationsPane(
                             modifier = Modifier.size(16.dp)
                         )
                     },
-                    onClick = { onShowGroupsSelectedChange(true) },
+                    onClick = {
+                        showUnreadOnly = false
+                        onShowGroupsSelectedChange(true)
+                    },
                     testTag = "filter_group_chats"
                 )
             }
@@ -356,7 +391,13 @@ fun ConversationsPane(
                 }
 
                 is UiState.Success -> {
-                    val displayed = conversationsState.data
+                    val displayed = remember(conversationsState.data, activeFilter, profile.userId) {
+                        if (activeFilter == ChatFilterTab.UNREAD) {
+                            conversationsState.data.filter { it.unreadCountFor(profile.userId) > 0 }
+                        } else {
+                            conversationsState.data
+                        }
+                    }
 
                     if (displayed.isEmpty()) {
                         Column(
@@ -374,7 +415,7 @@ fun ConversationsPane(
                                     .background(CrimsonContainer.copy(alpha = 0.45f))
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                                    imageVector = if (activeFilter == ChatFilterTab.UNREAD) Icons.Rounded.MarkChatUnread else Icons.Rounded.ChatBubbleOutline,
                                     contentDescription = null,
                                     tint = CrimsonSoft,
                                     modifier = Modifier.size(30.dp)
@@ -382,13 +423,17 @@ fun ConversationsPane(
                             }
                             Spacer(Modifier.height(12.dp))
                             Text(
-                                text = "No chats yet",
+                                text = if (activeFilter == ChatFilterTab.UNREAD) "All caught up" else "No chats yet",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = TextPrimary
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Tap the red chat button below to search a friend's exact @username.",
+                                text = if (activeFilter == ChatFilterTab.UNREAD) {
+                                    "No unread messages right now."
+                                } else {
+                                    "Tap the red chat button below to search a friend's exact @username."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -532,7 +577,7 @@ fun ConversationsPane(
         }
 
         // Circular crimson Floating Action Button (only on All Chats view so Groups screen has its own CTA)
-        if (activeFilter == ChatFilterTab.ALL) {
+        if (activeFilter != ChatFilterTab.GROUPS) {
             FloatingActionButton(
                 onClick = { showSearch = true },
                 shape = CircleShape,

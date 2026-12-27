@@ -387,11 +387,23 @@ class ChatRepository(private val db: FirebaseFirestore) {
             db.collection("presence").document(peerUid)
                 .snapshots()
                 .map { snapshot ->
-                    if (!snapshot.exists()) null
-                    else snapshot.toObject(
-                        com.example.model.UserPresence::class.java,
-                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    if (!snapshot.exists()) {
+                        null
+                    } else {
+                        val onlineFlag = snapshot.getBoolean("isOnline")
+                            ?: snapshot.getBoolean("online")
+                            ?: false
+                        val seenTs = snapshot.getTimestamp(
+                            "lastSeen",
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                        com.example.model.UserPresence(
+                            docId = snapshot.id,
+                            userId = snapshot.getString("userId") ?: snapshot.id,
+                            isOnline = onlineFlag,
+                            lastSeen = seenTs
+                        )
+                    }
                 }
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }

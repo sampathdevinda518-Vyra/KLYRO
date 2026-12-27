@@ -15,7 +15,9 @@ import {
   MatContentCopy,
   MatDeleteOutline,
   MatDoneAll,
+  MatDownload,
   MatEdit,
+  MatForward,
   MatGroups,
   MatImage,
   MatInfo,
@@ -35,9 +37,13 @@ import {
 } from "./MaterialIcons";
 import { Avatar } from "./Avatar";
 import { AnimatedEmojiRow } from "./AnimatedEmoji";
+import { EmojiPicker } from "./EmojiPicker";
 import { EncryptedFileCard, EncryptedPhoto, EncryptedVideo } from "./EncryptedMedia";
+import { ForwardModal } from "./ForwardModal";
 import { StoriesStrip } from "./StoriesUI";
 import { VoicePlayer } from "./VoicePlayer";
+import { lookupByUsername } from "../services/chatService";
+import { fetchAndDecryptMediaBytes } from "../services/mediaCrypto";
 import {
   encryptVoiceBase64,
   uploadEncryptedFile,
@@ -74,11 +80,19 @@ import {
   type VisualMode
 } from "../types";
 
-const QUICK_EMOJIS = [
-  "😀", "😂", "❤️", "🔥", "👍", "🙏", "😍", "🎉",
-  "😎", "😭", "😮", "👏", "💯", "✨", "🤝", "🎵",
-  "🥳", "😴", "🤔", "😉", "😊", "💖", "🫶", "🚀"
-];
+const LINK_MENTION_RE = /((?:https?:\/\/|www\.)[^\s<>"]+)|(@[a-zA-Z0-9_]{3,24})/g;
+
+function extractFirstUrl(text?: string | null): string | null {
+  if (!text) return null;
+  LINK_MENTION_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = LINK_MENTION_RE.exec(text)) !== null) {
+    if (m[1]) {
+      return /^https?:\/\//i.test(m[1]) ? m[1] : `https://${m[1]}`;
+    }
+  }
+  return null;
+}
 
 interface ChatWorkspaceProps {
   profile: UserProfile;
@@ -141,6 +155,11 @@ interface ChatWorkspaceProps {
     initials: string;
     photoUrl?: string;
   }) => void;
+  onStartGroupCall?: (group: GroupChat) => void;
+  onForwardMessage?: (
+    msg: ChatMessage,
+    target: { kind: "DM"; conv: Conversation } | { kind: "GROUP"; group: GroupChat }
+  ) => Promise<void>;
   callActive: boolean;
   onNotify: (msg: string) => void;
   onSignOut: () => void;
@@ -202,6 +221,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onSetTyping,
   onStartVoiceCall,
   onStartVoiceCallByUid,
+  onStartGroupCall,
+  onForwardMessage,
   callActive,
   onNotify,
   onSignOut
@@ -216,7 +237,141 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const [sendingMedia, setSendingMedia] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [forwardMsg, setForwardMsg] = useState<ChatMessage | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const handleOpenMention = async (rawUsername: string) => {
+    const clean = rawUsername.replace(/^@/, "").toLowerCase();
+    try {
+      const entry = await lookupByUsername(clean);
+      if (!entry) {
+        onNotify(`User @${clean} not found.`);
+        return;
+      }
+      if (entry.userId === profile.userId) {
+        onNotify("That's your own username.");
+        return;
+      }
+      onStartChat(entry);
+    } catch {
+      onNotify(`Could not open @${clean}.`);
+    }
+  };
+
+  const renderRichText = (text: string) => {
+    const nodes: React.ReactNode[] = [];
+    let lastIdx = 0;
+    LINK_MENTION_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = LINK_MENTION_RE.exec(text)) !== null) {
+      if (m.index > lastIdx) nodes.push(text.slice(lastIdx, m.index));
+      const urlRaw = m[1];
+      const mentionRaw = m[2];
+      if (urlRaw) {
+        const href = /^https?:\/\//i.test(urlRaw) ? urlRaw : `https://${urlRaw}`;
+        nodes.push(
+          <a
+            key={`u_${m.index}`}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="msg-inline-link"
+            onClick={(e) => {
+              e.stopPropagation();
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              navigator.clipboard?.writeText(href).catch(() => {});
+              onNotify("Link copied.");
+            }}
+          >
+            {urlRaw}
+          </a>
+        );
+      } else if (mentionRaw) {
+        nodes.push(
+          <span
+            key={`m_${m.index}`}
+            className="msg-inline-mention"
+            role="button"
+            tabIndex={0}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenMention(mentionRaw);
+            }}
+          >
+            {mentionRaw}
+          </span>
+        );
+      }
+      lastIdx = m.index + m[0].length;
+    }
+    if (lastIdx < text.length) nodes.push(text.slice(lastIdx));
+    return <span className="msg-rich-text">{nodes}</span>;
+  };
+
+  const downloadMessageMedia = async (msg: ChatMessage) => {
+    if (!activeThreadId) return;
+    try {
+      const source =
+        msg.type === "IMAGE"
+          ? msg.imageUrl || msg.imageBase64
+          : msg.type === "VIDEO"
+            ? msg.videoUrl
+            : msg.type === "FILE"
+              ? msg.fileUrl
+              : msg.type === "VOICE"
+                ? msg.audioBase64
+                : undefined;
+      if (!source) return;
+
+      const ext =
+        msg.type === "IMAGE"
+          ? "jpg"
+          : msg.type === "VIDEO"
+            ? "mp4"
+            : msg.type === "VOICE"
+              ? "webm"
+              : "bin";
+      const fileName = msg.encFileName || msg.fileName || `klyro_${msg.type.toLowerCase()}_${Date.now()}.${ext}`;
+      let blobUrl: string;
+      let revoke = false;
+
+      if (msg.isEncrypted) {
+        const dec = await fetchAndDecryptMediaBytes(
+          `dl_${activeThreadId}_${msg.id}`,
+          source,
+          activeThreadId,
+          profile.userId,
+          msg.encKeys,
+          msg.encMime || msg.fileMime || "application/octet-stream"
+        );
+        if (!dec) {
+          onNotify("Could not decrypt media on this device.");
+          return;
+        }
+        const buf = new Uint8Array(dec.bytes.byteLength);
+        buf.set(dec.bytes);
+        blobUrl = URL.createObjectURL(new Blob([buf], { type: dec.mime }));
+        revoke = true;
+      } else {
+        blobUrl = source;
+      }
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = fileName;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (revoke) window.setTimeout(() => URL.revokeObjectURL(blobUrl), 5_000);
+      onNotify(`Saved ${fileName}`);
+    } catch {
+      onNotify("Download failed.");
+    }
+  };
 
   // Reply, Edit, React, Delete, In-Chat Search
   const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
@@ -1713,15 +1868,29 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                 </button>
               )}
               {activeGroup && (
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={onOpenGroupInfo}
-                  title="Group Info"
-                  aria-label="Group Info"
-                >
-                  <MatInfo size={19} />
-                </button>
+                <>
+                  {onStartGroupCall && (
+                    <button
+                      type="button"
+                      className="icon-btn call-btn"
+                      disabled={callActive}
+                      onClick={() => onStartGroupCall(activeGroup)}
+                      title="Start group voice call"
+                      aria-label="Start group voice call"
+                    >
+                      <MatCall size={18} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={onOpenGroupInfo}
+                    title="Group Info"
+                    aria-label="Group Info"
+                  >
+                    <MatInfo size={19} />
+                  </button>
+                </>
               )}
               <button
                 type="button"
@@ -1982,121 +2151,162 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                             </div>
                           </div>
                         ) : (
-                          <div
-                            className={`msg-bubble ${isMine ? "mine" : "peer"} ${
-                              isDeleted ? "deleted" : ""
-                            } ${
+                          (() => {
+                            const isPhotoOnly =
+                              !isDeleted &&
+                              msg.type === "IMAGE" &&
+                              !msg.replyToId &&
+                              !(activeGroup && !isMine) &&
+                              !msg.text?.trim() &&
+                              Boolean(photoSrc || (msg.isEncrypted && (msg.imageUrl || msg.imageBase64)));
+                            const isShortInlineText =
                               !isDeleted &&
                               !msg.replyToId &&
                               !(activeGroup && !isMine) &&
                               msg.type === "TEXT" &&
-                              msg.text &&
-                              msg.text.length < 180 &&
-                              !msg.text.match(/\S{32,}/)
-                                ? "inline-text"
-                                : ""
-                            } ${isSearchHit ? "search-hit" : ""} ${isFlashing ? "flash-target" : ""}`}
-                            onContextMenu={(e) => {
-                              if (isDeleted) return;
-                              e.preventDefault();
-                              setContextMenu({ x: e.clientX, y: e.clientY, msg, isMine });
-                            }}
-                          >
-                            {activeGroup && !isMine && !isDeleted && (
-                              <span className="msg-sender-label">{senderMeta.name}</span>
-                            )}
-
-                            {!isDeleted && msg.replyToId && (
-                              <button
-                                type="button"
-                                className="msg-reply-quote"
-                                onClick={() => jumpToMessage(msg.replyToId!)}
+                              Boolean(msg.text) &&
+                              (msg.text?.length ?? 0) < 42 &&
+                              !(msg.text ?? "").includes("\n") &&
+                              !(msg.text ?? "").match(/\S{24,}/);
+                            return (
+                              <div
+                                className={`msg-bubble ${isMine ? "mine" : "peer"} ${
+                                  isDeleted ? "deleted" : ""
+                                } ${isPhotoOnly ? "photo-only" : ""} ${
+                                  isShortInlineText ? "inline-text" : ""
+                                } ${isSearchHit ? "search-hit" : ""} ${isFlashing ? "flash-target" : ""}`}
+                                onContextMenu={(e) => {
+                                  if (isDeleted) return;
+                                  e.preventDefault();
+                                  setContextMenu({ x: e.clientX, y: e.clientY, msg, isMine });
+                                }}
                               >
-                                <span className="msg-reply-quote-author">
-                                  {msg.replyToSenderName || "Reply"}
-                                </span>
-                                <span className="msg-reply-quote-text">
-                                  {msg.replyToPreview || "Message"}
-                                </span>
-                              </button>
-                            )}
+                                {activeGroup && !isMine && !isDeleted && (
+                                  <span className="msg-sender-label">{senderMeta.name}</span>
+                                )}
 
-                            {!isDeleted && msg.type === "IMAGE" && (photoSrc || (msg.isEncrypted && (msg.imageUrl || msg.imageBase64))) && activeThreadId && (
-                              <EncryptedPhoto
-                                messageId={msg.id}
-                                chatId={activeThreadId}
-                                myUid={profile.userId}
-                                source={msg.imageUrl || msg.imageBase64 || photoSrc || ""}
-                                isEncrypted={msg.isEncrypted}
-                                encMime={msg.encMime}
-                                encKeys={msg.encKeys}
-                                onOpenLightbox={(resolved) => setLightboxSrc(resolved)}
-                              />
-                            )}
-                            {!isDeleted && msg.type === "VIDEO" && videoSrc && activeThreadId && (
-                              <EncryptedVideo
-                                messageId={msg.id}
-                                chatId={activeThreadId}
-                                myUid={profile.userId}
-                                source={videoSrc}
-                                isEncrypted={msg.isEncrypted}
-                                encMime={msg.encMime}
-                                encKeys={msg.encKeys}
-                              />
-                            )}
-                            {!isDeleted && msg.type === "FILE" && msg.fileUrl?.startsWith("https://") && activeThreadId && (
-                              <EncryptedFileCard
-                                messageId={msg.id}
-                                chatId={activeThreadId}
-                                myUid={profile.userId}
-                                fileUrl={msg.fileUrl}
-                                fileName={msg.encFileName || msg.fileName || "attachment"}
-                                fileSize={msg.encSize || msg.fileSize}
-                                isEncrypted={msg.isEncrypted}
-                                encMime={msg.encMime || msg.fileMime}
-                                encKeys={msg.encKeys}
-                                onNotify={onNotify}
-                              />
-                            )}
-                            {!isDeleted && msg.type === "VOICE" && msg.audioBase64 && (
-                              <VoicePlayer
-                                messageId={msg.id}
-                                chatId={activeThreadId || undefined}
-                                myUid={profile.userId}
-                                audioBase64={msg.audioBase64}
-                                durationMs={msg.audioDurationMs || 0}
-                                waveform={msg.waveform || []}
-                                isMine={isMine}
-                                isEncrypted={msg.isEncrypted}
-                                encMime={msg.encMime}
-                                encKeys={msg.encKeys}
-                              />
-                            )}
-                            {isDeleted ? (
-                              <span>This message was deleted</span>
-                            ) : (
-                              msg.text && <span>{msg.text}</span>
-                            )}
+                                {!isDeleted && msg.replyToId && (
+                                  <button
+                                    type="button"
+                                    className="msg-reply-quote"
+                                    onClick={() => jumpToMessage(msg.replyToId!)}
+                                  >
+                                    <span className="msg-reply-quote-author">
+                                      {msg.replyToSenderName || "Reply"}
+                                    </span>
+                                    <span className="msg-reply-quote-text">
+                                      {msg.replyToPreview || "Message"}
+                                    </span>
+                                  </button>
+                                )}
 
-                            <span className="msg-meta">
-                              {!isDeleted && msg.isEncrypted && (
-                                <MatLock size={11} color="rgba(255,255,255,0.72)" />
-                              )}
-                              {!isDeleted && msg.editedAt && (
-                                <span className="msg-edited-label">edited</span>
-                              )}
-                              <span>{formatTime(msg.createdAt)}</span>
-                              {!isDeleted &&
-                                isMine &&
-                                (readByPeer ? (
-                                  <MatDoneAll size={14} color="#38BDF8" />
-                                ) : peerOnlineForTicks ? (
-                                  <MatDoneAll size={14} color="rgba(255,255,255,0.72)" />
+                                {!isDeleted && msg.type === "IMAGE" && (photoSrc || (msg.isEncrypted && (msg.imageUrl || msg.imageBase64))) && activeThreadId && (
+                                  isPhotoOnly ? (
+                                    <div className="msg-photo-frame">
+                                      <EncryptedPhoto
+                                        messageId={msg.id}
+                                        chatId={activeThreadId}
+                                        myUid={profile.userId}
+                                        source={msg.imageUrl || msg.imageBase64 || photoSrc || ""}
+                                        isEncrypted={msg.isEncrypted}
+                                        encMime={msg.encMime}
+                                        encKeys={msg.encKeys}
+                                        onOpenLightbox={(resolved) => setLightboxSrc(resolved)}
+                                      />
+                                      <span className="msg-photo-meta-pill">
+                                        {msg.isEncrypted && <MatLock size={10} color="#ffffff" />}
+                                        <span>{formatTime(msg.createdAt)}</span>
+                                        {isMine &&
+                                          (readByPeer ? (
+                                            <MatDoneAll size={13} color="#38BDF8" />
+                                          ) : peerOnlineForTicks ? (
+                                            <MatDoneAll size={13} color="rgba(255,255,255,0.88)" />
+                                          ) : (
+                                            <MatCheck size={13} color="rgba(255,255,255,0.88)" />
+                                          ))}
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <EncryptedPhoto
+                                      messageId={msg.id}
+                                      chatId={activeThreadId}
+                                      myUid={profile.userId}
+                                      source={msg.imageUrl || msg.imageBase64 || photoSrc || ""}
+                                      isEncrypted={msg.isEncrypted}
+                                      encMime={msg.encMime}
+                                      encKeys={msg.encKeys}
+                                      onOpenLightbox={(resolved) => setLightboxSrc(resolved)}
+                                    />
+                                  )
+                                )}
+                                {!isDeleted && msg.type === "VIDEO" && videoSrc && activeThreadId && (
+                                  <EncryptedVideo
+                                    messageId={msg.id}
+                                    chatId={activeThreadId}
+                                    myUid={profile.userId}
+                                    source={videoSrc}
+                                    isEncrypted={msg.isEncrypted}
+                                    encMime={msg.encMime}
+                                    encKeys={msg.encKeys}
+                                  />
+                                )}
+                                {!isDeleted && msg.type === "FILE" && msg.fileUrl?.startsWith("https://") && activeThreadId && (
+                                  <EncryptedFileCard
+                                    messageId={msg.id}
+                                    chatId={activeThreadId}
+                                    myUid={profile.userId}
+                                    fileUrl={msg.fileUrl}
+                                    fileName={msg.encFileName || msg.fileName || "attachment"}
+                                    fileSize={msg.encSize || msg.fileSize}
+                                    isEncrypted={msg.isEncrypted}
+                                    encMime={msg.encMime || msg.fileMime}
+                                    encKeys={msg.encKeys}
+                                    onNotify={onNotify}
+                                  />
+                                )}
+                                {!isDeleted && msg.type === "VOICE" && msg.audioBase64 && (
+                                  <VoicePlayer
+                                    messageId={msg.id}
+                                    chatId={activeThreadId || undefined}
+                                    myUid={profile.userId}
+                                    audioBase64={msg.audioBase64}
+                                    durationMs={msg.audioDurationMs || 0}
+                                    waveform={msg.waveform || []}
+                                    isMine={isMine}
+                                    isEncrypted={msg.isEncrypted}
+                                    encMime={msg.encMime}
+                                    encKeys={msg.encKeys}
+                                  />
+                                )}
+                                {isDeleted ? (
+                                  <span>This message was deleted</span>
                                 ) : (
-                                  <MatCheck size={14} color="rgba(255,255,255,0.72)" />
-                                ))}
-                            </span>
-                          </div>
+                                  msg.text && renderRichText(msg.text)
+                                )}
+
+                                {!isPhotoOnly && (
+                                  <span className="msg-meta">
+                                    {!isDeleted && msg.isEncrypted && (
+                                      <MatLock size={11} color="rgba(255,255,255,0.72)" />
+                                    )}
+                                    {!isDeleted && msg.editedAt && (
+                                      <span className="msg-edited-label">edited</span>
+                                    )}
+                                    <span>{formatTime(msg.createdAt)}</span>
+                                    {!isDeleted &&
+                                      isMine &&
+                                      (readByPeer ? (
+                                        <MatDoneAll size={14} color="#38BDF8" />
+                                      ) : peerOnlineForTicks ? (
+                                        <MatDoneAll size={14} color="rgba(255,255,255,0.72)" />
+                                      ) : (
+                                        <MatCheck size={14} color="rgba(255,255,255,0.72)" />
+                                      ))}
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })()
                         )}
 
                         {!isDeleted && reactionGroups.length > 0 && (
@@ -2130,21 +2340,14 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             </div>
 
             {showEmoji && !recording && !voicePreview && (
-              <div className="emoji-drawer">
-                {QUICK_EMOJIS.map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    className="emoji-btn"
-                    onClick={() => {
-                      const next = draft.length + emoji.length <= 2000 ? draft + emoji : draft;
-                      setDraft(next);
-                      notifyTyping(next);
-                    }}
-                  >
-                    {emoji}
-                  </button>
-                ))}
+              <div style={{ position: "absolute", left: 16, bottom: 72, zIndex: 45 }}>
+                <EmojiPicker
+                  onSelect={(emoji) => {
+                    const next = draft.length + emoji.length <= 2000 ? draft + emoji : draft;
+                    setDraft(next);
+                    notifyTyping(next);
+                  }}
+                />
               </div>
             )}
 
@@ -2451,6 +2654,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <button type="button" onClick={() => startReply(contextMenu.msg)}>
             <MatReply size={15} /> Reply
           </button>
+          {onForwardMessage && (
+            <button
+              type="button"
+              onClick={() => {
+                setForwardMsg(contextMenu.msg);
+                setContextMenu(null);
+              }}
+            >
+              <MatForward size={15} /> Forward
+            </button>
+          )}
+          {contextMenu.msg.type !== "TEXT" && contextMenu.msg.type !== "NONE" && (
+            <button
+              type="button"
+              onClick={() => {
+                downloadMessageMedia(contextMenu.msg);
+                setContextMenu(null);
+              }}
+            >
+              <MatDownload size={15} /> Download
+            </button>
+          )}
           {contextMenu.isMine && contextMenu.msg.type === "TEXT" && (
             <button type="button" onClick={() => startEdit(contextMenu.msg)}>
               <MatEdit size={15} /> Edit
@@ -2460,12 +2685,13 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => {
-                navigator.clipboard.writeText(contextMenu.msg.text || "");
-                onNotify("Copied message.");
+                const url = extractFirstUrl(contextMenu.msg.text);
+                navigator.clipboard.writeText(url || contextMenu.msg.text || "");
+                onNotify(url ? "Link copied." : "Copied message.");
                 setContextMenu(null);
               }}
             >
-              <MatContentCopy size={15} /> Copy
+              <MatContentCopy size={15} /> {extractFirstUrl(contextMenu.msg.text) ? "Copy link" : "Copy"}
             </button>
           )}
           {contextMenu.isMine && (
@@ -2522,7 +2748,20 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Lightbox for crisp HD full-screen image */}
+      {/* Forward picker modal */}
+      {forwardMsg && onForwardMessage && (
+        <ForwardModal
+          myUid={profile.userId}
+          previewLabel={forwardMsg.text || `${forwardMsg.type} message`}
+          conversations={conversations}
+          groups={groups}
+          onSelectDM={(conv) => onForwardMessage(forwardMsg, { kind: "DM", conv })}
+          onSelectGroup={(group) => onForwardMessage(forwardMsg, { kind: "GROUP", group })}
+          onClose={() => setForwardMsg(null)}
+        />
+      )}
+
+      {/* Lightbox for crisp HD full-screen image with Download */}
       {lightboxSrc && (
         <div
           className="modal-backdrop"
@@ -2533,19 +2772,43 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             src={lightboxSrc}
             alt="Full view"
             className="lightbox-img-crisp"
+            onClick={(e) => e.stopPropagation()}
           />
-          <button
-            type="button"
-            className="icon-btn"
-            style={{ position: "fixed", top: 18, right: 18, background: "rgba(0,0,0,0.65)" }}
-            onClick={(e) => {
-              e.stopPropagation();
-              setLightboxSrc(null);
-            }}
-            aria-label="Close photo"
-          >
-            <MatClose size={22} color="#fff" />
-          </button>
+          <div style={{ position: "fixed", top: 18, right: 18, display: "flex", gap: 10 }}>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ background: "rgba(0,0,0,0.65)" }}
+              onClick={(e) => {
+                e.stopPropagation();
+                const a = document.createElement("a");
+                a.href = lightboxSrc;
+                a.download = `klyro_photo_${Date.now()}.jpg`;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                onNotify("Photo saved.");
+              }}
+              aria-label="Download photo"
+              title="Download photo"
+            >
+              <MatDownload size={20} color="#fff" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ background: "rgba(0,0,0,0.65)" }}
+              onClick={(e) => {
+                e.stopPropagation();
+                setLightboxSrc(null);
+              }}
+              aria-label="Close photo"
+            >
+              <MatClose size={22} color="#fff" />
+            </button>
+          </div>
         </div>
       )}
     </div>

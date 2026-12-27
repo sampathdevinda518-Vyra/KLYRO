@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
@@ -122,7 +123,12 @@ fun GroupChatPane(
     onOpenEncryptedLightbox: ((String, String, Map<String, Map<String, String>>) -> Unit)? = null,
     onOpenEncryptedVideo: ((ChatMessage) -> Unit)? = null,
     onOpenFile: ((ChatMessage) -> Unit)? = null,
-    peerPresenceMap: Map<String, com.example.model.UserPresence> = emptyMap()
+    peerPresenceMap: Map<String, com.example.model.UserPresence> = emptyMap(),
+    onStartGroupCall: (() -> Unit)? = null,
+    isCallActive: Boolean = false,
+    onMentionClick: ((String) -> Unit)? = null,
+    onForwardMessage: ((ChatMessage) -> Unit)? = null,
+    onDownloadMedia: ((ChatMessage) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -268,6 +274,20 @@ fun GroupChatPane(
                     tint = if (showSearch) CrimsonPrimary else TextSecondary
                 )
             }
+            if (onStartGroupCall != null) {
+                IconButton(
+                    onClick = onStartGroupCall,
+                    enabled = !isCallActive,
+                    modifier = Modifier.size(48.dp).testTag("group_voice_call_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Call,
+                        contentDescription = "Start group voice call",
+                        tint = if (isCallActive) TextTertiary else CrimsonSoft,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
             IconButton(
                 onClick = { showInfo = true },
                 modifier = Modifier.size(48.dp).testTag("group_info_btn")
@@ -398,7 +418,8 @@ fun GroupChatPane(
                                     onOpenEncryptedLightbox = onOpenEncryptedLightbox,
                                     onOpenEncryptedVideo = onOpenEncryptedVideo,
                                     onOpenFile = onOpenFile,
-                                    isPeerOnline = isAnyOtherOnline
+                                    isPeerOnline = isAnyOtherOnline,
+                                    onMentionClick = onMentionClick
                                 )
                             }
                         }
@@ -497,7 +518,9 @@ fun GroupChatPane(
             },
             onEdit = { newText -> onEditMessage(msg.id, newText) },
             onDeleteConfirm = { onDeleteMessage(msg.id) },
-            onDismiss = { actionTarget = null }
+            onDismiss = { actionTarget = null },
+            onForward = onForwardMessage?.let { fn -> { fn(msg) } },
+            onDownload = onDownloadMedia?.let { fn -> { fn(msg) } }
         )
     }
 

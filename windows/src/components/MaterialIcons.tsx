@@ -249,3 +249,104 @@ export const MatPause: React.FC<IconProps> = (p) => (
     <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
   </BaseIcon>
 );
+
+export const MatForward: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M12 8V4l8 8-8 8v-4H4V8z" />
+  </BaseIcon>
+);
+
+export const MatPersonAdd: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M15 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm-9-2V7H4v3H1v2h3v3h2v-3h3v-2H6zm9 4c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+  </BaseIcon>
+);
+
+export const MatCallEnd: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z" />
+  </BaseIcon>
+);
+
+export const MatMicOff: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17c0-.06.02-.11.02-.17V5c0-1.66-1.34-3-3-3S9 3.34 9 5v.18l5.98 5.99zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.33 3 2.99 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5.3-2.1-5.3-5.1H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c.91-.13 1.77-.45 2.54-.9L19.73 21 21 19.73 4.27 3z" />
+  </BaseIcon>
+);
+
+export const MatOpenInNew: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z" />
+  </BaseIcon>
+);
+
+export const MatOpenInFull: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M21 11V3h-8l3.29 3.29-10 10L3 13v8h8l-3.29-3.29 10-10z" />
+  </BaseIcon>
+);
+
+export const MatMinimize: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M6 19h12v2H6z" />
+  </BaseIcon>
+);
+
+export const MatAlternateEmail: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10h5v-2h-5c-4.34 0-8-3.66-8-8s3.66-8 8-8 8 3.66 8 8v1.43c0 .79-.71 1.57-1.5 1.57s-1.5-.78-1.5-1.57V12c0-2.76-2.24-5-5-5s-5 2.24-5 5 2.24 5 5 5c1.38 0 2.64-.56 3.54-1.47.65.89 1.77 1.47 2.96 1.47 1.97 0 3.5-1.6 3.5-3.57V12c0-5.52-4.48-10-10-10zm0 13c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3z" />
+  </BaseIcon>
+);
+
+export const MatSchedule: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm.5-13H11v6l5.25 3.15.75-1.23-4.5-2.67z" />
+  </BaseIcon>
+);
+
+export const MatPets: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <circle cx="4.5" cy="9.5" r="2.5" />
+    <circle cx="9" cy="5.5" r="2.5" />
+    <circle cx="15" cy="5.5" r="2.5" />
+    <circle cx="19.5" cy="9.5" r="2.5" />
+    <path d="M17.34 14.86c-.87-1.02-1.6-1.89-2.48-2.91-.46-.54-1.05-1.08-1.75-1.32-.11-.04-.22-.07-.33-.09-.25-.04-.52-.04-.78-.04s-.53 0-.79.05c-.11.02-.22.05-.33.09-.7.24-1.28.78-1.75 1.32-.87 1.02-1.6 1.89-2.48 2.91-1.31 1.31-2.92 2.76-2.62 4.79.29 1.02 1.02 2.03 2.33 2.32.73.15 3.06-.44 5.54-.44h.18c2.48 0 4.81.58 5.54.44 1.31-.29 2.04-1.31 2.33-2.32.31-2.04-1.3-3.49-2.61-4.8z" />
+  </BaseIcon>
+);
+
+export const MatRestaurant: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M11 9H9V2H7v7H5V2H3v7c0 2.12 1.66 3.84 3.75 3.97V22h2.5v-9.03C11.34 12.84 13 11.12 13 9V2h-2v7zm5-3v8h2.5v8H21V2c-2.76 0-5 2.24-5 4z" />
+  </BaseIcon>
+);
+
+export const MatSportsSoccer: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 3.3l1.35-.95c1.82.56 3.37 1.76 4.38 3.34l-.39 1.34-1.35.46L13 6.7V5.3zm-3.35-.95L11 5.3v1.4L7.01 9.49l-1.35-.46-.39-1.34c1.01-1.58 2.56-2.78 4.38-3.34zM7.08 17.11l-1.14.1C4.73 15.81 4 13.99 4 12c0-.12.01-.23.02-.35l1-.73 1.38.48 1.46 4.34-.78 1.37zm7.42 2.48c-.79.26-1.63.41-2.5.41s-1.71-.15-2.5-.41l-.69-1.49.64-1.1h5.11l.64 1.11-.7 1.48zM14.27 15H9.73l-1.35-4.02L12 8.44l3.63 2.54L14.27 15zm3.79 2.21l-1.14-.1-.79-1.37 1.46-4.34 1.39-.47 1 .73c.01.11.02.22.02.34 0 1.99-.73 3.81-1.94 5.21z" />
+  </BaseIcon>
+);
+
+export const MatFlight: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" />
+  </BaseIcon>
+);
+
+export const MatLightbulb: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z" />
+  </BaseIcon>
+);
+
+export const MatTag: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M20 10V8h-4V4h-2v4h-4V4H8v4H4v2h4v4H4v2h4v4h2v-4h4v4h2v-4h4v-2h-4v-4h4zm-6 4h-4v-4h4v4z" />
+  </BaseIcon>
+);
+
+export const MatFlag: React.FC<IconProps> = (p) => (
+  <BaseIcon {...p}>
+    <path d="M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6z" />
+  </BaseIcon>
+);
+

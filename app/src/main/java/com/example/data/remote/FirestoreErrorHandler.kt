@@ -64,7 +64,7 @@ fun friendlyFirestoreMessage(exception: Throwable, path: String? = null): String
         raw.contains("Quota exceeded", ignoreCase = true) ->
             "Daily free Firestore quota exceeded. Please try again tomorrow."
         fsErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-            "Permission denied on Firestore$locationSuffix. Check your Firestore Rules in Profile & Settings."
+            "You don't have permission for this action$locationSuffix. Please try signing in again."
         fsErr?.code == FirebaseFirestoreException.Code.UNAVAILABLE ->
             "Network unavailable. Changes will sync when back online."
         else -> fsErr?.message ?: exception.localizedMessage ?: "Something went wrong."

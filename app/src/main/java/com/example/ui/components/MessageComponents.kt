@@ -43,16 +43,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Forward
 import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.InsertEmoticon
 import androidx.compose.material.icons.rounded.Lock
@@ -167,7 +174,8 @@ fun WyzeMessageBubble(
     onOpenEncryptedLightbox: ((String, String, Map<String, Map<String, String>>) -> Unit)? = null,
     onOpenEncryptedVideo: ((ChatMessage) -> Unit)? = null,
     onOpenFile: ((ChatMessage) -> Unit)? = null,
-    isPeerOnline: Boolean = false
+    isPeerOnline: Boolean = false,
+    onMentionClick: ((String) -> Unit)? = null
 ) {
     val visualMode = LocalVisualMode.current
     var dragOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
@@ -179,6 +187,11 @@ fun WyzeMessageBubble(
             ChatHelpers.extractEmojiOnlyList(message.text)
         } else null
     }
+    val isFramelessPhoto = !message.isDeleted &&
+        message.messageType == MessageType.IMAGE &&
+        !message.hasReply &&
+        message.text.isNullOrBlank() &&
+        !(showSenderName && !isMine)
 
     val bubbleShape = remember(isMine) {
         RoundedCornerShape(
@@ -273,12 +286,13 @@ fun WyzeMessageBubble(
                 }
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 90.dp, max = 290.dp)
+                        .widthIn(min = if (isFramelessPhoto) 0.dp else 90.dp, max = 290.dp)
                         .then(
-                            if (emojiOnlyList != null && !message.hasReply) {
-                                Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                            } else {
-                                Modifier
+                            when {
+                                isFramelessPhoto -> Modifier
+                                emojiOnlyList != null && !message.hasReply ->
+                                    Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                else -> Modifier
                                     .clip(bubbleShape)
                                     .then(
                                         when {
@@ -302,7 +316,7 @@ fun WyzeMessageBubble(
                             onClick = { if (!message.isDeleted) onLongPressMessage(message) },
                             onLongClick = { if (!message.isDeleted) onLongPressMessage(message) }
                         ),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isFramelessPhoto) 0.dp else 5.dp)
                 ) {
                     if (showSenderName && !isMine && !message.isDeleted) {
                         Text(
@@ -393,30 +407,72 @@ fun WyzeMessageBubble(
                                     }
                                 }
                                 when (val st = loadState) {
-                                    is PhotoLoadState.Loaded -> Image(
-                                        bitmap = st.bitmap,
-                                        contentDescription = "Shared photo, tap to zoom",
-                                        contentScale = ContentScale.Crop,
-                                        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 140.dp, max = 260.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                if (message.isEncrypted && chatId.isNotBlank() && onOpenEncryptedLightbox != null) {
-                                                    onOpenEncryptedLightbox(imgSource, chatId, message.encKeys)
-                                                } else {
-                                                    onOpenLightbox(imgSource)
+                                    is PhotoLoadState.Loaded -> Box(
+                                        modifier = Modifier.clip(RoundedCornerShape(if (isFramelessPhoto) 18.dp else 12.dp))
+                                    ) {
+                                        Image(
+                                            bitmap = st.bitmap,
+                                            contentDescription = "Shared photo, tap to zoom",
+                                            contentScale = ContentScale.Crop,
+                                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 140.dp, max = 280.dp)
+                                                .clip(RoundedCornerShape(if (isFramelessPhoto) 18.dp else 12.dp))
+                                                .combinedClickable(
+                                                    onClick = {
+                                                        if (message.isEncrypted && chatId.isNotBlank() && onOpenEncryptedLightbox != null) {
+                                                            onOpenEncryptedLightbox(imgSource, chatId, message.encKeys)
+                                                        } else {
+                                                            onOpenLightbox(imgSource)
+                                                        }
+                                                    },
+                                                    onLongClick = { onLongPressMessage(message) }
+                                                )
+                                                .testTag("chat_photo_thumb")
+                                        )
+                                        if (isFramelessPhoto) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(8.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(Color.Black.copy(alpha = 0.6f))
+                                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                            ) {
+                                                if (message.isEncrypted) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Lock,
+                                                        contentDescription = "Encrypted",
+                                                        tint = Color.White.copy(alpha = 0.9f),
+                                                        modifier = Modifier.size(10.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = formattedTime,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    color = Color.White
+                                                )
+                                                if (isMine) {
+                                                    val showDoubleTick = isReadByPeer || isPeerOnline
+                                                    Icon(
+                                                        imageVector = if (showDoubleTick) Icons.Rounded.DoneAll else Icons.Rounded.Done,
+                                                        contentDescription = null,
+                                                        tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.85f),
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
                                                 }
                                             }
-                                            .testTag("chat_photo_thumb")
-                                    )
+                                        }
+                                    }
                                     PhotoLoadState.Loading -> Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(150.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(if (isFramelessPhoto) 18.dp else 12.dp))
                                             .background(Color.Black.copy(alpha = 0.28f))
                                     ) {
                                         CircularProgressIndicator(color = CrimsonSoft, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
@@ -426,7 +482,7 @@ fun WyzeMessageBubble(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(120.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(if (isFramelessPhoto) 18.dp else 12.dp))
                                             .background(Color.Black.copy(alpha = 0.35f))
                                             .clickable { retryTick++ }
                                             .padding(12.dp)
@@ -439,7 +495,13 @@ fun WyzeMessageBubble(
                                 }
                             }
                             message.text?.takeIf { it.isNotBlank() }?.let { caption ->
-                                Text(caption, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                                RichMessageText(
+                                    text = caption,
+                                    isMine = isMine,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary,
+                                    onMentionClick = onMentionClick
+                                )
                             }
                         }
 
@@ -458,7 +520,13 @@ fun WyzeMessageBubble(
                                 )
                             }
                             message.text?.takeIf { it.isNotBlank() }?.let { caption ->
-                                Text(caption, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                                RichMessageText(
+                                    text = caption,
+                                    isMine = isMine,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextPrimary,
+                                    onMentionClick = onMentionClick
+                                )
                             }
                         }
 
@@ -531,56 +599,60 @@ fun WyzeMessageBubble(
                             if (emojiOnlyList != null) {
                                 AnimatedEmojiRow(emojis = emojiOnlyList)
                             } else {
-                                Text(
+                                RichMessageText(
                                     text = message.text.orEmpty(),
+                                    isMine = isMine,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = TextPrimary
+                                    color = TextPrimary,
+                                    onMentionClick = onMentionClick
                                 )
                             }
                         }
                     }
 
-                    // Meta row: lock + edited + timestamp + 3-state delivery/seen ticks
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End,
-                        modifier = Modifier
-                            .align(Alignment.End)
-                            .padding(top = 2.dp, end = 2.dp)
-                    ) {
-                        if (message.isEncrypted && !message.isDeleted) {
-                            Icon(
-                                imageVector = Icons.Rounded.Lock,
-                                contentDescription = "End-to-end encrypted",
-                                tint = if (isMine) Color.White.copy(alpha = 0.72f) else TextTertiary,
-                                modifier = Modifier.size(11.dp).padding(end = 2.dp)
-                            )
-                        }
-                        if (message.isEdited) {
+                    // Meta row: lock + edited + timestamp + 3-state delivery/seen ticks (hidden on frameless photo-only which overlays pill)
+                    if (!isFramelessPhoto) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.End,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(top = 2.dp, end = 2.dp)
+                        ) {
+                            if (message.isEncrypted && !message.isDeleted) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "End-to-end encrypted",
+                                    tint = if (isMine) Color.White.copy(alpha = 0.72f) else TextTertiary,
+                                    modifier = Modifier.size(11.dp).padding(end = 2.dp)
+                                )
+                            }
+                            if (message.isEdited) {
+                                Text(
+                                    text = "edited · ",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontStyle = FontStyle.Italic),
+                                    color = if (isMine) Color.White.copy(alpha = 0.65f) else TextTertiary
+                                )
+                            }
                             Text(
-                                text = "edited · ",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontStyle = FontStyle.Italic),
-                                color = if (isMine) Color.White.copy(alpha = 0.65f) else TextTertiary
+                                text = formattedTime,
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                color = if (isMine) Color.White.copy(alpha = 0.72f) else TextTertiary
                             )
-                        }
-                        Text(
-                            text = formattedTime,
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                            color = if (isMine) Color.White.copy(alpha = 0.72f) else TextTertiary
-                        )
-                        if (isMine && !message.isDeleted) {
-                            Spacer(Modifier.size(4.dp))
-                            val showDoubleTick = isReadByPeer || isPeerOnline
-                            Icon(
-                                imageVector = if (showDoubleTick) Icons.Rounded.DoneAll else Icons.Rounded.Done,
-                                contentDescription = when {
-                                    isReadByPeer -> "Seen"
-                                    isPeerOnline -> "Delivered"
-                                    else -> "Sent"
-                                },
-                                tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.72f),
-                                modifier = Modifier.size(14.dp)
-                            )
+                            if (isMine && !message.isDeleted) {
+                                Spacer(Modifier.size(4.dp))
+                                val showDoubleTick = isReadByPeer || isPeerOnline
+                                Icon(
+                                    imageVector = if (showDoubleTick) Icons.Rounded.DoneAll else Icons.Rounded.Done,
+                                    contentDescription = when {
+                                        isReadByPeer -> "Seen"
+                                        isPeerOnline -> "Delivered"
+                                        else -> "Sent"
+                                    },
+                                    tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -639,11 +711,17 @@ fun MessageActionDialog(
     onReply: (ReplyTarget) -> Unit,
     onEdit: (String) -> Unit,
     onDeleteConfirm: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onForward: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     var mode by remember { mutableStateOf("MENU") }
     var editedText by remember(message.id, message.text) { mutableStateOf(message.text.orEmpty()) }
     val myCurrentReaction = message.reactions[myUid]
+    val firstUrl = remember(message.text) {
+        message.text?.let { extractUrlsFromText(it).firstOrNull() }
+    }
 
     when (mode) {
         "EDIT" -> AlertDialog(
@@ -749,6 +827,27 @@ fun MessageActionDialog(
                         )
                     )
                     onDismiss()
+                }
+                if (onForward != null) {
+                    ActionSheetItem(Icons.Rounded.Forward, "Forward", TextPrimary) {
+                        onForward()
+                        onDismiss()
+                    }
+                }
+                if (onDownload != null && message.messageType != MessageType.TEXT && message.messageType != MessageType.NONE) {
+                    ActionSheetItem(Icons.Rounded.Download, "Download", TextPrimary) {
+                        onDownload()
+                        onDismiss()
+                    }
+                }
+                if (!message.text.isNullOrBlank()) {
+                    ActionSheetItem(Icons.Rounded.ContentCopy, if (firstUrl != null) "Copy link" else "Copy text", TextPrimary) {
+                        val copyVal = firstUrl ?: message.text.orEmpty()
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Message", copyVal))
+                        Toast.makeText(context, if (firstUrl != null) "Link copied" else "Text copied", Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    }
                 }
                 if (isMine && message.messageType == MessageType.TEXT) {
                     ActionSheetItem(Icons.Rounded.Edit, "Edit message", TextPrimary) {

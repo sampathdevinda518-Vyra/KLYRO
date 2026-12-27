@@ -56,6 +56,16 @@ export interface WyzeDesktopBridge {
   onOpenConversation: (cb: (conversationId: string) => void) => () => void;
   onBeforeShutdown: (cb: () => void) => () => void;
   onFocusSearch: (cb: () => void) => () => void;
+  onWindowVisibility: (cb: (visible: boolean) => void) => () => void;
+  showIncomingCallPopup: (payload: {
+    callId: string;
+    callerName: string;
+    callerUsername: string;
+    subtitle?: string;
+    initials?: string;
+  }) => void;
+  closeIncomingCallPopup: () => void;
+  onCallPopupAction: (cb: (payload: { action: "answer" | "decline"; callId: string }) => void) => () => void;
   notifyShutdownReady: () => void;
   minimizeWindow: () => void;
   toggleMaximizeWindow: () => void;
@@ -98,6 +108,21 @@ const bridge: WyzeDesktopBridge = {
     const handler = () => cb();
     ipcRenderer.on("wyze:focus-search", handler);
     return () => ipcRenderer.removeListener("wyze:focus-search", handler);
+  },
+  onWindowVisibility: (cb) => {
+    const handler = (_: Electron.IpcRendererEvent, visible: boolean) => cb(Boolean(visible));
+    ipcRenderer.on("wyze:window-visibility", handler);
+    return () => ipcRenderer.removeListener("wyze:window-visibility", handler);
+  },
+  showIncomingCallPopup: (payload) => ipcRenderer.send("call:show-popup", payload),
+  closeIncomingCallPopup: () => ipcRenderer.send("call:close-popup"),
+  onCallPopupAction: (cb) => {
+    const handler = (
+      _: Electron.IpcRendererEvent,
+      payload: { action: "answer" | "decline"; callId: string }
+    ) => cb(payload);
+    ipcRenderer.on("call:popup-action", handler);
+    return () => ipcRenderer.removeListener("call:popup-action", handler);
   },
   notifyShutdownReady: () => ipcRenderer.send("wyze:shutdown-ready"),
   minimizeWindow: () => ipcRenderer.send("window:minimize"),

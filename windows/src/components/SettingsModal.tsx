@@ -3,14 +3,12 @@ import {
   Camera,
   Check,
   Cloud,
-  Copy,
   Download,
   Info,
   Lock,
   LogOut,
   Mail,
   RefreshCw,
-  Shield,
   Trash2,
   Volume2,
   X
@@ -35,32 +33,6 @@ import {
   type VisualMode
 } from "../types";
 
-const RULES_SNIPPET = `rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /users/{userId} {
-      allow get, create, update: if request.auth != null && request.auth.uid == userId;
-    }
-    match /directory/{username} {
-      allow get: if request.auth != null;
-      allow create, update, delete: if request.auth != null;
-    }
-    match /presence/{userId} {
-      allow get: if request.auth != null;
-      allow create, update: if request.auth != null && request.auth.uid == userId;
-    }
-    match /conversations/{conversationId} {
-      allow get: if request.auth != null && (resource == null || request.auth.uid in resource.data.participantUids);
-      allow list: if request.auth != null && request.auth.uid in resource.data.participantUids;
-      allow create, update: if request.auth != null;
-      match /messages/{messageId} {
-        allow get, list: if request.auth != null && request.auth.uid in resource.data.participantUids;
-        allow create: if request.auth != null && request.resource.data.senderId == request.auth.uid;
-        allow delete: if request.auth != null && resource.data.senderId == request.auth.uid;
-      }
-    }
-  }
-}`;
 
 interface SettingsModalProps {
   profile: UserProfile;
@@ -95,7 +67,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pinInput, setPinInput] = useState("");
-  const [showRules, setShowRules] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [soundPrefs, setSoundPrefsState] = useState<SoundPrefs>(() => getSoundPrefs());
   const [updateState, setUpdateState] = useState<UpdateStatusPayload>({
@@ -141,9 +112,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const visualModes: { id: VisualMode; label: string; desc: string }[] = [
-    { id: "PERFORMANCE", label: "Performance", desc: "Flat obsidian, zero blur or animations" },
-    { id: "BALANCED", label: "Balanced", desc: "Subtle crimson glow & light glass panels" },
-    { id: "APPEARANCE", label: "Appearance", desc: "Animated dynamic crimson glow & rich glass" }
+    { id: "PERFORMANCE", label: "Performance", desc: "Low RAM · Flat obsidian, zero blur or animations" },
+    { id: "BALANCED", label: "Balanced", desc: "4GB–6GB RAM · Subtle crimson glow & smooth glass" },
+    { id: "APPEARANCE", label: "Appearance", desc: "6GB+ RAM · Animated dynamic crimson glow & rich glass" }
   ];
 
   return (
@@ -510,44 +481,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div style={{ fontSize: 12.5, color: "#A1A1AA", textAlign: "center", lineHeight: 1.45 }}>
               KLYRO is synced across Android &amp; Windows via Cloud Firestore. Messages, photos, videos, voice notes, and 24-hour mutual-friend stories are free with zero ads.
             </div>
-          </div>
-        )}
-
-        {/* Security Rules reference + Updates */}
-        <button
-          type="button"
-          className="btn btn-outline"
-          onClick={() => setShowRules((v) => !v)}
-        >
-          <Shield size={16} />
-          {showRules ? "Hide" : "View"} Shared Firestore Security Rules
-        </button>
-        {showRules && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <pre
-              style={{
-                margin: 0,
-                padding: 10,
-                borderRadius: 10,
-                background: "#09090B",
-                border: "1px solid var(--border)",
-                fontSize: 11,
-                overflowX: "auto",
-                color: "#E4E4E7"
-              }}
-            >
-              {RULES_SNIPPET}
-            </pre>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => {
-                navigator.clipboard.writeText(RULES_SNIPPET);
-                onNotify("Firestore rules copied.");
-              }}
-            >
-              <Copy size={15} /> Copy Rules Snippet
-            </button>
           </div>
         )}
 

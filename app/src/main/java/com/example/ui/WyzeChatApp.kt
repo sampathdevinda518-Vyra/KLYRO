@@ -82,8 +82,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import com.example.call.CallPhase
+import com.example.call.GroupCallManager
+import com.example.call.GroupCallParticipant
 import com.example.call.VoiceCallManager
 import com.example.data.repository.CallLogRepository
+import com.example.media.MediaDownloadHelper
+import com.example.model.ChatMessage
 import com.example.model.Conversation
 import com.example.model.DirectoryEntry
 import com.example.model.GroupChat
@@ -98,6 +102,7 @@ import com.example.notifications.WyzeNotificationHelper
 import com.example.notifications.WyzeSoundEngine
 import com.example.security.AppLockManager
 import com.example.ui.components.CreateStoryDialog
+import com.example.ui.components.ForwardMessageDialog
 import com.example.ui.components.ImageLightboxDialog
 import com.example.ui.components.StoryViewerDialog
 import com.example.ui.components.UserProfileDialog
@@ -337,10 +342,20 @@ fun WyzeChatApp(
                         onToast = viewModel::showToast
                     )
                 }
+                val groupCallManager = remember(profile.userId) {
+                    GroupCallManager(
+                        context = context.applicationContext,
+                        myUid = profile.userId,
+                        onToast = viewModel::showToast
+                    )
+                }
                 val callState by voiceCallManager.callState.collectAsStateWithLifecycle()
+                val groupCallState by groupCallManager.state.collectAsStateWithLifecycle()
+                var forwardTarget by remember { mutableStateOf<Pair<String, ChatMessage>?>(null) }
 
                 LaunchedEffect(callRingtoneEnabled) {
                     voiceCallManager.setCallRingtoneEnabled(callRingtoneEnabled)
+                    groupCallManager.setCallRingtoneEnabled(callRingtoneEnabled)
                 }
 
                 var pendingCallAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -371,11 +386,13 @@ fun WyzeChatApp(
                     }
                 }
 
-                DisposableEffect(voiceCallManager) {
+                DisposableEffect(voiceCallManager, groupCallManager) {
                     voiceCallManager.startListening()
+                    groupCallManager.startListening()
                     onDispose {
                         WyzeSoundEngine.stopPreview()
                         voiceCallManager.dispose()
+                        groupCallManager.dispose()
                     }
                 }
 
@@ -537,9 +554,99 @@ fun WyzeChatApp(
                     WyzeSoundEngine.stopIncomingCallRingtone()
                     voiceCallManager.endCurrentCall()
                     voiceCallManager.dispose()
+                    groupCallManager.leaveCall()
+                    groupCallManager.dispose()
                     WyzeBackgroundService.stop(context.applicationContext)
                     viewModel.prepareForSignOut()
                     onSignOut()
+                }
+
+                val handleMentionClick: (String) -> Unit = { username ->
+                    scope.launch {
+                        val res = viewModel.lookupUserDirect(username)
+                        val entry = res.getOrNull()
+                        if (entry != null) {
+                            currentTab = WyzeTab.CHATS
+                            viewModel.startChatWith(profile, entry)
+                        } else {
+                            viewModel.showToast("User @$username not found.")
+                        }
+                    }
+                }
+
+                val downloadMessageMedia: (String, ChatMessage) -> Unit = { chatId, msg ->
+                    val src = when (msg.messageType) {
+                        MessageType.IMAGE -> msg.imageUrl ?: msg.imageBase64
+                        MessageType.VIDEO -> msg.videoUrl
+                        MessageType.FILE -> msg.fileUrl
+                        MessageType.VOICE -> msg.audioBase64
+                        else -> null
+                    }
+                    if (src.isNullOrBlank()) {
+                        viewModel.showToast("No downloadable media found.")
+                    } else {
+                        scope.launch {
+                            viewModel.showToast("Saving media…")
+                            val extName = when (msg.messageType) {
+                                MessageType.IMAGE -> msg.effectiveFileName ?: "klyro_photo_${System.currentTimeMillis()}.jpg"
+                                MessageType.VIDEO -> msg.effectiveFileName ?: "klyro_video_${System.currentTimeMillis()}.mp4"
+                                MessageType.VOICE -> msg.effectiveFileName ?: "klyro_voice_${System.currentTimeMillis()}.m4a"
+                                else -> msg.effectiveFileName ?: "klyro_file_${System.currentTimeMillis()}"
+                            }
+                            val mime = msg.effectiveMime ?: when (msg.messageType) {
+                                MessageType.IMAGE -> "image/jpeg"
+                                MessageType.VIDEO -> "video/mp4"
+                                MessageType.VOICE -> "audio/mp4"
+                                else -> "application/octet-stream"
+                            }
+                            val result = MediaDownloadHelper.saveMediaToDownloads(
+                                context = context,
+                                source = src,
+                                fileName = extName,
+                                mimeType = mime,
+                                isEncrypted = msg.isEncrypted,
+                                chatId = chatId,
+                                myUid = profile.userId,
+                                encKeys = msg.encKeys
+                            )
+                            viewModel.showToast(
+                                result.getOrElse { it.message ?: "Could not save file." }
+                            )
+                        }
+                    }
+                }
+
+                val availableCallPeople: List<GroupCallParticipant> = remember(conversations, friendships, profile.userId) {
+                    buildList {
+                        conversations.forEach { c ->
+                            val uid = c.peerUid(profile.userId)
+                            if (uid.isNotBlank() && uid != profile.userId) {
+                                add(
+                                    GroupCallParticipant(
+                                        uid = uid,
+                                        displayName = c.peerDisplayName(profile.userId),
+                                        username = c.peerUsername(profile.userId),
+                                        initials = c.peerInitials(profile.userId),
+                                        photoUrl = c.peerPhotoUrl(profile.userId)
+                                    )
+                                )
+                            }
+                        }
+                        friendships.filter { it.isAccepted }.forEach { f ->
+                            val uid = f.peerUid(profile.userId)
+                            if (uid.isNotBlank() && uid != profile.userId) {
+                                add(
+                                    GroupCallParticipant(
+                                        uid = uid,
+                                        displayName = f.peerDisplayName(profile.userId),
+                                        username = f.peerUsername(profile.userId),
+                                        initials = f.peerInitials(profile.userId),
+                                        photoUrl = f.peerPhotoUrl(profile.userId)
+                                    )
+                                )
+                            }
+                        }
+                    }.distinctBy { it.uid }
                 }
 
                 val openEncryptedMediaFile: (String, com.example.model.ChatMessage, Boolean) -> Unit = { chatId, msg, isVideo ->
@@ -639,14 +746,17 @@ fun WyzeChatApp(
                                 voiceCallManager.startOutgoingCall(profile, conv)
                             }
                         },
-                        isCallActive = callState.phase != CallPhase.IDLE,
+                        isCallActive = callState.phase != CallPhase.IDLE || groupCallState.phase != CallPhase.IDLE,
                         onPermissionDeniedToast = viewModel::showToast,
                         onSendFile = { uri, reply ->
                             viewModel.sendFile(context, uri, conv, profile, reply)
                         },
                         onOpenEncryptedLightbox = viewModel::openEncryptedLightbox,
                         onOpenEncryptedVideo = { msg -> openEncryptedMediaFile(conv.id, msg, true) },
-                        onOpenFile = { msg -> openEncryptedMediaFile(conv.id, msg, false) }
+                        onOpenFile = { msg -> openEncryptedMediaFile(conv.id, msg, false) },
+                        onMentionClick = handleMentionClick,
+                        onForwardMessage = { msg -> forwardTarget = conv.id to msg },
+                        onDownloadMedia = { msg -> downloadMessageMedia(conv.id, msg) }
                     )
                 }
 
@@ -710,7 +820,16 @@ fun WyzeChatApp(
                         onOpenEncryptedLightbox = viewModel::openEncryptedLightbox,
                         peerPresenceMap = peerPresenceMap,
                         onOpenEncryptedVideo = { msg -> openEncryptedMediaFile(group.id, msg, true) },
-                        onOpenFile = { msg -> openEncryptedMediaFile(group.id, msg, false) }
+                        onOpenFile = { msg -> openEncryptedMediaFile(group.id, msg, false) },
+                        onStartGroupCall = {
+                            runWithCallMic {
+                                groupCallManager.startFromGroup(profile, group)
+                            }
+                        },
+                        isCallActive = callState.phase != CallPhase.IDLE || groupCallState.phase != CallPhase.IDLE,
+                        onMentionClick = handleMentionClick,
+                        onForwardMessage = { msg -> forwardTarget = group.id to msg },
+                        onDownloadMedia = { msg -> downloadMessageMedia(group.id, msg) }
                     )
                 }
 
@@ -960,7 +1079,122 @@ fun WyzeChatApp(
                 lightboxVideoUrl?.let { url ->
                     VideoLightboxDialog(
                         videoUrl = url,
-                        onDismiss = viewModel::closeVideoLightbox
+                        onDismiss = viewModel::closeVideoLightbox,
+                        onDownload = {
+                            scope.launch {
+                                val res = MediaDownloadHelper.saveMediaToDownloads(
+                                    context = context,
+                                    source = url,
+                                    fileName = "klyro_video_${System.currentTimeMillis()}.mp4",
+                                    mimeType = "video/mp4",
+                                    isEncrypted = false,
+                                    chatId = null,
+                                    myUid = profile.userId,
+                                    encKeys = emptyMap()
+                                )
+                                viewModel.showToast(res.getOrElse { it.message ?: "Could not save video." })
+                            }
+                        }
+                    )
+                }
+
+                forwardTarget?.let { (sourceChatId, msg) ->
+                    val previewLabel = when (msg.messageType) {
+                        MessageType.TEXT -> msg.text?.take(80).orEmpty()
+                        MessageType.IMAGE -> "Photo"
+                        MessageType.VIDEO -> "Video"
+                        MessageType.VOICE -> "Voice note"
+                        MessageType.FILE -> msg.effectiveFileName ?: "File"
+                        else -> "Message"
+                    }
+                    ForwardMessageDialog(
+                        myUid = profile.userId,
+                        conversations = conversations,
+                        groups = groups,
+                        previewLabel = previewLabel,
+                        onSelectDM = { targetConv ->
+                            scope.launch {
+                                if (msg.messageType == MessageType.TEXT && !msg.text.isNullOrBlank()) {
+                                    viewModel.sendText(targetConv, profile, msg.text, null)
+                                    viewModel.showToast("Forwarded to ${targetConv.peerDisplayName(profile.userId)}!")
+                                } else {
+                                    val src = when (msg.messageType) {
+                                        MessageType.IMAGE -> msg.imageUrl ?: msg.imageBase64
+                                        MessageType.VIDEO -> msg.videoUrl
+                                        MessageType.FILE -> msg.fileUrl
+                                        else -> null
+                                    }
+                                    if (src.isNullOrBlank()) {
+                                        viewModel.showToast("Could not forward this item.")
+                                    } else {
+                                        val bytes = if (msg.isEncrypted) {
+                                            com.example.media.FreeCloudImageService.downloadAndDecryptBytes(
+                                                context, src, sourceChatId, profile.userId, msg.encKeys
+                                            )
+                                        } else null
+                                        if (bytes != null) {
+                                            val f = java.io.File(context.cacheDir, "fwd_${System.currentTimeMillis()}_${msg.effectiveFileName ?: "media"}")
+                                            f.writeBytes(bytes)
+                                            val u = android.net.Uri.fromFile(f)
+                                            when (msg.messageType) {
+                                                MessageType.IMAGE -> viewModel.sendPhoto(context, u, targetConv, profile, msg.text, null)
+                                                MessageType.VIDEO -> viewModel.sendVideo(context, u, targetConv, profile, msg.text, null)
+                                                MessageType.FILE -> viewModel.sendFile(context, u, targetConv, profile, null)
+                                                else -> Unit
+                                            }
+                                            viewModel.showToast("Forwarded!")
+                                        } else if (!msg.text.isNullOrBlank()) {
+                                            viewModel.sendText(targetConv, profile, msg.text, null)
+                                            viewModel.showToast("Caption forwarded.")
+                                        } else {
+                                            viewModel.showToast("Save media first to forward it securely.")
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onSelectGroup = { targetGroup ->
+                            scope.launch {
+                                if (msg.messageType == MessageType.TEXT && !msg.text.isNullOrBlank()) {
+                                    viewModel.sendGroupText(targetGroup, profile, msg.text, null)
+                                    viewModel.showToast("Forwarded to ${targetGroup.name}!")
+                                } else {
+                                    val src = when (msg.messageType) {
+                                        MessageType.IMAGE -> msg.imageUrl ?: msg.imageBase64
+                                        MessageType.VIDEO -> msg.videoUrl
+                                        MessageType.FILE -> msg.fileUrl
+                                        else -> null
+                                    }
+                                    if (src.isNullOrBlank()) {
+                                        viewModel.showToast("Could not forward this item.")
+                                    } else {
+                                        val bytes = if (msg.isEncrypted) {
+                                            com.example.media.FreeCloudImageService.downloadAndDecryptBytes(
+                                                context, src, sourceChatId, profile.userId, msg.encKeys
+                                            )
+                                        } else null
+                                        if (bytes != null) {
+                                            val f = java.io.File(context.cacheDir, "fwd_${System.currentTimeMillis()}_${msg.effectiveFileName ?: "media"}")
+                                            f.writeBytes(bytes)
+                                            val u = android.net.Uri.fromFile(f)
+                                            when (msg.messageType) {
+                                                MessageType.IMAGE -> viewModel.sendGroupPhoto(context, u, targetGroup, profile, msg.text, null)
+                                                MessageType.VIDEO -> viewModel.sendGroupVideo(context, u, targetGroup, profile, msg.text, null)
+                                                MessageType.FILE -> viewModel.sendGroupFile(context, u, targetGroup, profile, null)
+                                                else -> Unit
+                                            }
+                                            viewModel.showToast("Forwarded!")
+                                        } else if (!msg.text.isNullOrBlank()) {
+                                            viewModel.sendGroupText(targetGroup, profile, msg.text, null)
+                                            viewModel.showToast("Caption forwarded.")
+                                        } else {
+                                            viewModel.showToast("Save media first to forward it securely.")
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onDismiss = { forwardTarget = null }
                     )
                 }
 
@@ -1091,16 +1325,46 @@ fun WyzeChatApp(
                     )
                 }
 
-                // Voice Call Overlay (voice-only)
+                // Voice Call Overlay (1-on-1 & Group Voice, minimizable, Add People)
                 VoiceCallOverlay(
                     call = callState,
+                    groupCall = groupCallState,
+                    availablePeople = availableCallPeople,
                     onAccept = {
                         runWithCallMic { voiceCallManager.acceptIncomingCall() }
                     },
                     onDecline = voiceCallManager::declineIncomingCall,
                     onEnd = { voiceCallManager.endCurrentCall() },
                     onToggleMute = voiceCallManager::toggleMute,
-                    onToggleSpeaker = voiceCallManager::toggleSpeaker
+                    onToggleSpeaker = voiceCallManager::toggleSpeaker,
+                    onAcceptGroup = {
+                        runWithCallMic { groupCallManager.acceptIncoming() }
+                    },
+                    onDeclineGroup = groupCallManager::declineIncoming,
+                    onLeaveGroup = groupCallManager::leaveCall,
+                    onToggleGroupMute = groupCallManager::toggleMute,
+                    onToggleGroupSpeaker = groupCallManager::toggleSpeaker,
+                    onAddParticipant = { person ->
+                        runWithCallMic {
+                            if (groupCallState.phase != CallPhase.IDLE && groupCallState.phase != CallPhase.ENDED) {
+                                groupCallManager.inviteParticipant(person)
+                            } else if (callState.phase != CallPhase.IDLE && callState.peerUid.isNotBlank()) {
+                                val currentPeer = GroupCallParticipant(
+                                    uid = callState.peerUid,
+                                    displayName = callState.peerDisplayName,
+                                    username = callState.peerUsername,
+                                    initials = callState.peerInitials,
+                                    photoUrl = callState.peerPhotoUrl
+                                )
+                                voiceCallManager.endCurrentCall()
+                                groupCallManager.startAdHocGroupCall(
+                                    me = profile,
+                                    callTitle = "${currentPeer.displayName}, ${person.displayName}",
+                                    invitees = listOf(currentPeer, person)
+                                )
+                            }
+                        }
+                    }
                 )
             }
         }

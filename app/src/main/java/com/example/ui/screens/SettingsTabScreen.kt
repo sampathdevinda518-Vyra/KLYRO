@@ -108,25 +108,6 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.TextTertiary
 
-private val ABOUT_RULES_SNIPPET = """
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /users/{userId} {
-      allow get, create, update: if request.auth != null && request.auth.uid == userId;
-    }
-    match /stories/{storyId} {
-      allow read: if request.auth != null;
-      allow create, update, delete: if request.auth != null;
-    }
-    match /conversations/{conversationId} {
-      allow get, list: if request.auth != null &&
-        request.auth.uid in resource.data.participantUids;
-      allow create, update: if request.auth != null;
-    }
-  }
-}
-""".trimIndent()
 
 @Composable
 fun SettingsTabScreen(
@@ -595,34 +576,6 @@ fun SettingsTabScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
-                    Text(
-                        text = ABOUT_RULES_SNIPPET,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.5.sp,
-                            lineHeight = 14.sp
-                        ),
-                        color = TextTertiary,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ObsidianBg)
-                            .border(1.dp, ObsidianBorder, RoundedCornerShape(12.dp))
-                            .padding(10.dp)
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            clipboard.setPrimaryClip(ClipData.newPlainText("Firestore Rules", ABOUT_RULES_SNIPPET))
-                            onCopiedNotice("Firestore rules copied.")
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = null, tint = CrimsonSoft, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Copy Rules Snippet", color = TextPrimary)
-                    }
                 }
             }
 

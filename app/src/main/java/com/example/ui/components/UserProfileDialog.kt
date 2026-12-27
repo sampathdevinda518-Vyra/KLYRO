@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +25,7 @@ import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Circle
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -34,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,6 +71,7 @@ fun UserProfileDialog(
     onPhotoClick: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val isOnline = ChatHelpers.isEffectivelyOnline(presence, nowMs)
     val presenceLabel = if (presence != null) {
         ChatHelpers.formatPresenceLabel(presence, nowMs)
@@ -73,6 +80,11 @@ fun UserProfileDialog(
     }
     val memberSince = profile.createdAt?.let {
         SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(it.toDate())
+    }
+    val copyUsername: () -> Unit = {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Username", "@${profile.username}"))
+        Toast.makeText(context, "Copied @${profile.username}", Toast.LENGTH_SHORT).show()
     }
 
     Dialog(
@@ -137,11 +149,27 @@ fun UserProfileDialog(
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = TextPrimary
             )
-            Text(
-                text = "@${profile.username}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = CrimsonSoft
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = copyUsername)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .testTag("profile_dialog_copy_username")
+            ) {
+                Text(
+                    text = "@${profile.username}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CrimsonSoft
+                )
+                Icon(
+                    imageVector = Icons.Rounded.ContentCopy,
+                    contentDescription = "Copy username",
+                    tint = CrimsonSoft.copy(alpha = 0.85f),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
 
             Spacer(Modifier.height(10.dp))
 
@@ -182,13 +210,19 @@ fun UserProfileDialog(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = copyUsername)
+                        .padding(vertical = 2.dp)
                 ) {
                     Icon(Icons.Rounded.AlternateEmail, contentDescription = null, tint = CrimsonSoft, modifier = Modifier.size(18.dp))
-                    Column {
-                        Text("Username", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Username (tap to copy)", style = MaterialTheme.typography.labelSmall, color = TextTertiary)
                         Text("@${profile.username}", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
                     }
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy username", tint = TextTertiary, modifier = Modifier.size(16.dp))
                 }
                 if (isSelf && !selfEmail.isNullOrBlank()) {
                     Row(
