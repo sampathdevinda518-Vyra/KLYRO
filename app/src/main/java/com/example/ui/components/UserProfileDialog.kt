@@ -27,11 +27,14 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Circle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -60,6 +63,15 @@ import com.example.ui.theme.TextTertiary
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+import androidx.compose.foundation.BorderStroke
+
+enum class ProfileFriendState {
+    NONE,
+    OUTGOING_PENDING,
+    INCOMING_PENDING,
+    ACCEPTED
+}
+
 @Composable
 fun UserProfileDialog(
     profile: ViewedUserProfile,
@@ -67,6 +79,9 @@ fun UserProfileDialog(
     nowMs: Long,
     isSelf: Boolean,
     selfEmail: String? = null,
+    friendState: ProfileFriendState = ProfileFriendState.ACCEPTED,
+    onAddFriend: (() -> Unit)? = null,
+    onConfirmFriend: (() -> Unit)? = null,
     onMessageClick: (() -> Unit)? = null,
     onPhotoClick: ((String) -> Unit)? = null,
     onDismiss: () -> Unit
@@ -250,8 +265,70 @@ fun UserProfileDialog(
                 }
             }
 
+            if (!isSelf) {
+                when (friendState) {
+                    ProfileFriendState.NONE -> if (onAddFriend != null) {
+                        Spacer(Modifier.height(14.dp))
+                        OutlinedButton(
+                            onClick = onAddFriend,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, CrimsonPrimary.copy(alpha = 0.7f)),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = CrimsonSoft
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_dialog_add_friend_btn")
+                        ) {
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Add Friend", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    ProfileFriendState.OUTGOING_PENDING -> {
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color.White.copy(alpha = 0.06f))
+                                .border(1.dp, ObsidianBorder, RoundedCornerShape(14.dp))
+                                .testTag("profile_dialog_request_sent_badge")
+                        ) {
+                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Request Sent", color = TextSecondary, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+
+                    ProfileFriendState.INCOMING_PENDING -> if (onConfirmFriend != null) {
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = onConfirmFriend,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = SuccessGreen),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("profile_dialog_confirm_friend_btn")
+                        ) {
+                            Icon(Icons.Rounded.PersonAdd, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Confirm Friend", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    ProfileFriendState.ACCEPTED -> Unit
+                }
+            }
+
             if (!isSelf && onMessageClick != null) {
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = {
                         onDismiss()

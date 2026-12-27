@@ -305,7 +305,7 @@ class WyzeBackgroundService : Service() {
 
             if (groupCallListener == null) {
                 groupCallListener = db.collection("groupCalls")
-                    .whereArrayContains("invitedUids", uid)
+                    .whereArrayContains("participantUids", uid)
                     .addSnapshotListener { snapshots, error ->
                         if (error != null || snapshots == null) return@addSnapshotListener
                         val now = System.currentTimeMillis()
@@ -317,6 +317,8 @@ class WyzeBackgroundService : Service() {
                         for (doc in snapshots.documents) {
                             val status = doc.getString("status") ?: continue
                             if (status == "ENDED") continue
+                            val invitedUids = (doc.get("invitedUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                            if (!invitedUids.contains(uid)) continue
                             val activeUids = (doc.get("activeUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
                             if (activeUids.contains(uid)) continue
                             val createdMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L

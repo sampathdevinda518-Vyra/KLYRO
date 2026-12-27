@@ -63,9 +63,11 @@ export interface WyzeDesktopBridge {
     callerUsername: string;
     subtitle?: string;
     initials?: string;
+    photoUrl?: string;
   }) => void;
   closeIncomingCallPopup: () => void;
   onCallPopupAction: (cb: (payload: { action: "answer" | "decline"; callId: string }) => void) => () => void;
+  setContentProtection: (enabled: boolean) => void;
   notifyShutdownReady: () => void;
   minimizeWindow: () => void;
   toggleMaximizeWindow: () => void;
@@ -124,6 +126,7 @@ const bridge: WyzeDesktopBridge = {
     ipcRenderer.on("call:popup-action", handler);
     return () => ipcRenderer.removeListener("call:popup-action", handler);
   },
+  setContentProtection: (enabled) => ipcRenderer.send("window:set-content-protection", Boolean(enabled)),
   notifyShutdownReady: () => ipcRenderer.send("wyze:shutdown-ready"),
   minimizeWindow: () => ipcRenderer.send("window:minimize"),
   toggleMaximizeWindow: () => ipcRenderer.send("window:toggle-maximize"),

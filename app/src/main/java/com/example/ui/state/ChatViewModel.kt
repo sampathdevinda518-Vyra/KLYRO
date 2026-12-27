@@ -294,7 +294,8 @@ class ChatViewModel(
         val source: String,
         val chatId: String? = null,
         val isEncrypted: Boolean = false,
-        val encKeys: Map<String, Map<String, String>> = emptyMap()
+        val encKeys: Map<String, Map<String, String>> = emptyMap(),
+        val isProfilePhoto: Boolean = false
     )
 
     private val _lightboxPayload = MutableStateFlow<LightboxPayload?>(null)
@@ -1435,6 +1436,9 @@ class ChatViewModel(
     // --- Lightboxes, profile modal & toast ---
     fun openLightbox(source: String) {
         _lightboxPayload.value = LightboxPayload(source = source)
+    }
+    fun openProfilePhotoLightbox(source: String) {
+        _lightboxPayload.value = LightboxPayload(source = source, isProfilePhoto = true)
     }
     fun openEncryptedLightbox(
         source: String,

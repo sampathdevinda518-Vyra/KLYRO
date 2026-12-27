@@ -741,7 +741,14 @@ service cloud.firestore {
                        incoming().durationSec is int && incoming().durationSec >= 0 &&
                        isValidTimestamp(incoming().createdAt);
 
-      allow update: if false;
+      allow update: if isSignedIn() &&
+                       isValidId(logId) &&
+                       (request.auth.uid in existing().participantUids) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['deletedBy']) &&
+                       incoming().deletedBy is list &&
+                       incoming().deletedBy.size() <= 2 &&
+                       (request.auth.uid in incoming().deletedBy) &&
+                       (!('deletedBy' in existing()) || incoming().deletedBy.hasAll(existing().deletedBy));
 
       allow delete: if isSignedIn() &&
                        isValidId(logId) &&
@@ -770,10 +777,13 @@ service cloud.firestore {
     match /groupCalls/{callId} {
       allow get: if isSignedIn() &&
                     isValidId(callId) &&
-                    (resource == null || (request.auth.uid in existing().participantUids));
+                    (resource == null ||
+                      (request.auth.uid in existing().participantUids) ||
+                      (request.auth.uid in existing().invitedUids));
 
       allow list: if isSignedIn() &&
-                     (request.auth.uid in resource.data.participantUids);
+                     ((request.auth.uid in resource.data.participantUids) ||
+                      (request.auth.uid in resource.data.invitedUids));
 
       allow create: if isSignedIn() &&
                        isValidId(callId) &&

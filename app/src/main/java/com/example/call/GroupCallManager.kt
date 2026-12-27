@@ -136,8 +136,12 @@ class GroupCallManager(
     fun startListening() {
         if (incomingListener != null) return
         incomingListener = db.collection("groupCalls")
-            .whereArrayContains("invitedUids", myUid)
-            .addSnapshotListener { snap, _ ->
+            .whereArrayContains("participantUids", myUid)
+            .addSnapshotListener { snap, err ->
+                if (err != null) {
+                    android.util.Log.w("GroupCallManager", "Incoming group call listener error: ${err.message}")
+                    return@addSnapshotListener
+                }
                 if (_state.value.phase != CallPhase.IDLE) return@addSnapshotListener
                 val now = System.currentTimeMillis()
                 snap?.documentChanges?.forEach { ch ->
@@ -147,13 +151,14 @@ class GroupCallManager(
                     if (declinedIds.contains(callId)) return@forEach
                     val status = doc.getString("status") ?: return@forEach
                     if (status == "ENDED") return@forEach
+                    val invitedUids = (doc.get("invitedUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+                    if (!invitedUids.contains(myUid)) return@forEach
                     val activeUids = (doc.get("activeUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
                     if (activeUids.contains(myUid)) return@forEach
                     val createdMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
                     if (createdMs > 0L && now - createdMs > STALE_MS) return@forEach
 
                     val partUids = (doc.get("participantUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
-                    val invitedUids = (doc.get("invitedUids") as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
                     _state.value = GroupCallUiState(
                         phase = CallPhase.INCOMING,
                         callId = callId,
@@ -200,7 +205,8 @@ class GroupCallManager(
     fun startAdHocGroupCall(
         me: UserProfile,
         callTitle: String,
-        invitees: List<GroupCallParticipant>
+        invitees: List<GroupCallParticipant>,
+        delayStartMs: Long = 0L
     ) {
         if (_state.value.phase != CallPhase.IDLE) {
             onToast("End current call first.")
@@ -214,7 +220,7 @@ class GroupCallManager(
             onToast("Select at least one person to call.")
             return
         }
-        createGroupCall(me, callTitle.ifBlank { "Group Voice Call" }, "", null, participants)
+        createGroupCall(me, callTitle.ifBlank { "Group Voice Call" }, "", null, participants, delayStartMs)
     }
 
     private fun createGroupCall(
@@ -222,10 +228,12 @@ class GroupCallManager(
         groupName: String,
         groupId: String,
         groupPhotoUrl: String?,
-        participants: List<GroupCallParticipant>
+        participants: List<GroupCallParticipant>,
+        delayStartMs: Long = 0L
     ) {
         scope.launch {
             runCatching {
+                if (delayStartMs > 0L) delay(delayStartMs)
                 ensureAudioSetup(speakerOn = true)
                 val callId = "gcall_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(8)}"
                 val partUids = participants.map { it.uid }.distinct()
@@ -531,7 +539,9 @@ class GroupCallManager(
             override fun onRemoveStream(s: MediaStream?) {}
             override fun onDataChannel(d: DataChannel?) {}
             override fun onRenegotiationNeeded() {}
-            override fun onAddTrack(r: RtpReceiver?, streams: Array<out MediaStream>?) {}
+            override fun onAddTrack(r: RtpReceiver?, streams: Array<out MediaStream>?) {
+                r?.track()?.setEnabled(true)
+            }
         }) ?: return null
         localAudioTrack?.let { pc.addTrack(it, listOf("klyro_grp_stream_$myUid")) }
         peers[peerUid] = pc
@@ -577,7 +587,10 @@ class GroupCallManager(
                 pc.setRemoteDescription(object : SimpleSdpObserver() {
                     override fun onSetSuccess() {
                         flushPendingIce(fromUid, pc)
-                        val mc = MediaConstraints()
+                        val mc = MediaConstraints().apply {
+                            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
+                            mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
+                        }
                         pc.createAnswer(object : SimpleSdpObserver() {
                             override fun onCreateSuccess(ans: SessionDescription?) {
                                 if (ans == null) return

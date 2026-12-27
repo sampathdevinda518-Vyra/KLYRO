@@ -1,12 +1,15 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   MatChatBubble,
   MatClose,
   MatContentCopy,
   MatEmail,
-  MatGroups
+  MatGroups,
+  MatPersonAdd,
+  MatSchedule
 } from "./MaterialIcons";
 import { Avatar } from "./Avatar";
+import { desktopBridge } from "../services/desktopBridge";
 import {
   formatPresenceLabel,
   isEffectivelyOnline,
@@ -14,12 +17,17 @@ import {
   type ViewedUserProfile
 } from "../types";
 
+export type ProfileFriendState = "NONE" | "OUTGOING_PENDING" | "INCOMING_PENDING" | "ACCEPTED";
+
 interface ProfileModalProps {
   profile: ViewedUserProfile;
   presence?: UserPresence;
   nowMs: number;
   mutualFriendsCount?: number;
   pendingFriendRequestsCount?: number;
+  friendState?: ProfileFriendState;
+  onAddFriend?: () => void;
+  onConfirmFriend?: () => void;
   onOpenFriends?: () => void;
   onMessage?: () => void;
   onNotify?: (msg: string) => void;
@@ -32,12 +40,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   nowMs,
   mutualFriendsCount = 0,
   pendingFriendRequestsCount = 0,
+  friendState = "ACCEPTED",
+  onAddFriend,
+  onConfirmFriend,
   onOpenFriends,
   onMessage,
   onNotify,
   onClose
 }) => {
   const [zoomPhoto, setZoomPhoto] = useState(false);
+
+  useEffect(() => {
+    desktopBridge.setContentProtection(zoomPhoto);
+    return () => {
+      desktopBridge.setContentProtection(false);
+    };
+  }, [zoomPhoto]);
   const copyUsername = () => {
     const tag = `@${profile.username}`;
     navigator.clipboard?.writeText(tag).catch(() => {});
@@ -207,6 +225,60 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </button>
         )}
 
+        {!profile.isMe && friendState === "NONE" && onAddFriend && (
+          <button
+            type="button"
+            className="btn btn-outline"
+            style={{
+              width: "100%",
+              borderColor: "rgba(242,15,22,0.65)",
+              color: "#FCA5A5"
+            }}
+            onClick={onAddFriend}
+          >
+            <MatPersonAdd size={17} color="#FCA5A5" />
+            Add Friend
+          </button>
+        )}
+
+        {!profile.isMe && friendState === "OUTGOING_PENDING" && (
+          <div
+            style={{
+              width: "100%",
+              height: 44,
+              borderRadius: 12,
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 7,
+              background: "rgba(255,255,255,0.06)",
+              border: "1px solid var(--border)",
+              color: "#A1A1AA",
+              fontSize: 13.5,
+              fontWeight: 500
+            }}
+          >
+            <MatSchedule size={16} color="#A1A1AA" />
+            Request Sent
+          </div>
+        )}
+
+        {!profile.isMe && friendState === "INCOMING_PENDING" && onConfirmFriend && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{
+              width: "100%",
+              background: "#22C55E",
+              borderColor: "#22C55E"
+            }}
+            onClick={onConfirmFriend}
+          >
+            <MatPersonAdd size={17} color="#ffffff" />
+            Confirm Friend
+          </button>
+        )}
+
         {!profile.isMe && onMessage && (
           <button
             type="button"
@@ -226,7 +298,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       {zoomPhoto && safePhoto && (
         <div
           className="modal-backdrop"
-          style={{ background: "rgba(0,0,0,0.94)", zIndex: 80 }}
+          style={{ background: "rgba(0,0,0,0.94)", zIndex: 80, userSelect: "none" }}
+          onContextMenu={(e) => e.preventDefault()}
           onClick={(e) => {
             e.stopPropagation();
             setZoomPhoto(false);
@@ -236,6 +309,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
             src={safePhoto}
             alt={profile.displayName}
             className="lightbox-img-crisp"
+            draggable={false}
+            onContextMenu={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
+            style={{ userSelect: "none", WebkitUserDrag: "none" } as React.CSSProperties}
             onClick={(e) => e.stopPropagation()}
           />
           <button

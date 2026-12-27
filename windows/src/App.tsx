@@ -92,6 +92,7 @@ import { CreateGroupModal, GroupInfoModal } from "./components/GroupsModal";
 import { CreateStoryModal, StoryViewerModal } from "./components/StoriesUI";
 import { PinLockScreen } from "./components/PinLockScreen";
 import { VoiceCallOverlay } from "./components/VoiceCallOverlay";
+import { KlyroSplashLoader } from "./components/KlyroSplashLoader";
 import {
   conversationIdFor,
   friendshipPeer,
@@ -123,6 +124,7 @@ const DEFAULT_SETTINGS: PublicDesktopSettings = {
 export const App: React.FC = () => {
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null | undefined>(undefined);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -599,7 +601,8 @@ export const App: React.FC = () => {
           callerName: call.callerDisplayName || `@${call.callerUsername}`,
           callerUsername: call.callerUsername || "user",
           subtitle: "Incoming voice call",
-          initials: call.callerInitials || "KL"
+          initials: call.callerInitials || "KL",
+          photoUrl: call.callerPhotoUrl
         });
       },
       onError: (msg) => showToast(msg)
@@ -611,12 +614,14 @@ export const App: React.FC = () => {
     const groupController = new DesktopGroupCallController({
       onStateChange: (next) => setGroupCallState(next),
       onIncomingNotify: (gCall) => {
+        const hostPhoto = gCall.hostId ? gCall.memberPhotos?.[gCall.hostId] : undefined;
         desktopBridge.showIncomingCallPopup({
           callId: gCall.id,
           callerName: gCall.groupName || "Group Voice Call",
           callerUsername: "group",
           subtitle: `Group call · ${gCall.participantUids.length} members`,
-          initials: (gCall.groupName || "GC").slice(0, 2).toUpperCase()
+          initials: (gCall.groupName || "GC").slice(0, 2).toUpperCase(),
+          photoUrl: gCall.groupPhotoUrl || hostPhoto
         });
       },
       onError: (msg) => showToast(msg)
@@ -1125,48 +1130,98 @@ export const App: React.FC = () => {
             />
           )}
 
-          {viewedProfile && (
-            <ProfileModal
-              profile={
-                viewedProfile.isMe
-                  ? {
-                      ...viewedProfile,
-                      email: viewedProfile.email || profile.email || authUser.email || undefined
-                    }
-                  : viewedProfile
-              }
-              presence={presenceMap[viewedProfile.userId]}
-              nowMs={nowMs}
-              mutualFriendsCount={friendships.filter((f) => f.status === "ACCEPTED").length}
-              pendingFriendRequestsCount={
-                friendships.filter(
-                  (f) => f.status === "PENDING" && f.recipientId === profile.userId
-                ).length
-              }
-              onOpenFriends={() => setShowFriends(true)}
-              onMessage={
-                !viewedProfile.isMe
-                  ? async () => {
-                      try {
-                        const convId = await startOrOpenConversation(profile, {
-                          docId: viewedProfile.username,
-                          userId: viewedProfile.userId,
-                          username: viewedProfile.username,
-                          displayName: viewedProfile.displayName,
-                          avatarInitials: viewedProfile.avatarInitials,
-                          photoUrl: viewedProfile.photoUrl
-                        });
-                        selectDM(convId);
-                      } catch (err) {
-                        showToast(friendlyFirestoreMessage(err, "conversations"));
+          {viewedProfile && (() => {
+            const matchingFriendship = !viewedProfile.isMe
+              ? friendships.find(
+                  (f) =>
+                    f.participantUids?.includes(viewedProfile.userId) ||
+                    f.uids?.includes(viewedProfile.userId) ||
+                    f.userA === viewedProfile.userId ||
+                    f.userB === viewedProfile.userId
+                )
+              : undefined;
+            const friendState = viewedProfile.isMe
+              ? "ACCEPTED"
+              : !matchingFriendship
+                ? "NONE"
+                : matchingFriendship.status === "ACCEPTED"
+                  ? "ACCEPTED"
+                  : matchingFriendship.recipientId === profile.userId ||
+                      (matchingFriendship.requestedBy &&
+                        matchingFriendship.requestedBy !== profile.userId)
+                    ? "INCOMING_PENDING"
+                    : "OUTGOING_PENDING";
+            const targetEntry: DirectoryEntry = {
+              docId: viewedProfile.username,
+              userId: viewedProfile.userId,
+              username: viewedProfile.username,
+              displayName: viewedProfile.displayName,
+              avatarInitials: viewedProfile.avatarInitials,
+              photoUrl: viewedProfile.photoUrl
+            };
+            return (
+              <ProfileModal
+                profile={
+                  viewedProfile.isMe
+                    ? {
+                        ...viewedProfile,
+                        email: viewedProfile.email || profile.email || authUser.email || undefined
                       }
-                    }
-                  : undefined
-              }
-              onNotify={showToast}
-              onClose={() => setViewedProfile(null)}
-            />
-          )}
+                    : viewedProfile
+                }
+                presence={presenceMap[viewedProfile.userId]}
+                nowMs={nowMs}
+                mutualFriendsCount={friendships.filter((f) => f.status === "ACCEPTED").length}
+                pendingFriendRequestsCount={
+                  friendships.filter(
+                    (f) => f.status === "PENDING" && f.recipientId === profile.userId
+                  ).length
+                }
+                friendState={friendState}
+                onAddFriend={
+                  !viewedProfile.isMe && friendState === "NONE"
+                    ? async () => {
+                        try {
+                          await sendFriendRequest(profile, targetEntry);
+                          showToast(`Friend request sent to @${viewedProfile.username}.`);
+                        } catch (err) {
+                          showToast(friendlyFirestoreMessage(err, "friendships"));
+                        }
+                      }
+                    : undefined
+                }
+                onConfirmFriend={
+                  !viewedProfile.isMe && friendState === "INCOMING_PENDING" && matchingFriendship
+                    ? async () => {
+                        try {
+                          await acceptFriendRequest(matchingFriendship.id, profile);
+                          showToast("Friend request accepted!");
+                        } catch (err) {
+                          showToast(
+                            friendlyFirestoreMessage(err, `friendships/${matchingFriendship.id}`)
+                          );
+                        }
+                      }
+                    : undefined
+                }
+                onOpenFriends={() => setShowFriends(true)}
+                onMessage={
+                  !viewedProfile.isMe
+                    ? async () => {
+                        try {
+                          const convId = await startOrOpenConversation(profile, targetEntry);
+                          selectDM(convId);
+                        } catch (err) {
+                          showToast(friendlyFirestoreMessage(err, "conversations"));
+                        }
+                      }
+                    : undefined
+                }
+                onNotify={showToast}
+                onClose={() => setViewedProfile(null)}
+              />
+            );
+          })()}
 
           {showFriends && (
             <FriendsModal
@@ -1254,12 +1309,20 @@ export const App: React.FC = () => {
             groupCallControllerRef.current?.startAdHocGroupCall(
               profile,
               `${currentPeer.displayName}, ${person.displayName}`,
-              [currentPeer, person]
+              [currentPeer, person],
+              350
             );
             showToast(`Started group call with ${person.displayName}!`);
           }
         }}
       />
+
+      {showSplash && (
+        <KlyroSplashLoader
+          ready={authReady && (!authUser || profile !== undefined || Boolean(profileError))}
+          onFinished={() => setShowSplash(false)}
+        />
+      )}
 
       {toast && <div className="toast">{toast}</div>}
     </div>

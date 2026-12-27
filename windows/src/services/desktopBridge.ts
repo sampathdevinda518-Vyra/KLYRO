@@ -182,6 +182,7 @@ export const desktopBridge = {
     callerUsername: string;
     subtitle?: string;
     initials?: string;
+    photoUrl?: string;
   }) {
     window.wyzeDesktop?.showIncomingCallPopup(payload);
   },
@@ -194,6 +195,10 @@ export const desktopBridge = {
     cb: (payload: { action: "answer" | "decline"; callId: string }) => void
   ): () => void {
     return window.wyzeDesktop ? window.wyzeDesktop.onCallPopupAction(cb) : () => {};
+  },
+
+  setContentProtection(enabled: boolean) {
+    window.wyzeDesktop?.setContentProtection(enabled);
   },
 
   notifyShutdownReady() {

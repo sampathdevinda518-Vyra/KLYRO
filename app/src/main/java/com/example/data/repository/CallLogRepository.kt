@@ -42,6 +42,7 @@ class CallLogRepository(private val db: FirebaseFirestore) {
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(CallLogEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .filter { uid !in it.deletedBy }
                         .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
                 }
                 .catch { error ->
@@ -98,12 +99,17 @@ class CallLogRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun deleteCallLog(logId: String): Result<Unit> = try {
-        db.collection("callLogs").document(logId).delete().await()
-        Result.success(Unit)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Result.failure(e)
+    suspend fun deleteCallLog(logId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        return try {
+            db.collection("callLogs").document(logId)
+                .update(mapOf("deletedBy" to FieldValue.arrayUnion(uid)))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 }

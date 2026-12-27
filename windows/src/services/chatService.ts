@@ -1634,6 +1634,11 @@ export function observeCallLogs(
     q,
     (snap) => {
       const list: CallLogEntry[] = snap.docs
+        .filter((docSnap) => {
+          const d = docSnap.data();
+          const deletedBy = Array.isArray(d.deletedBy) ? (d.deletedBy as string[]) : [];
+          return !deletedBy.includes(uid);
+        })
         .map((docSnap) => {
           const d = docSnap.data();
           const callerId = String(d.callerId || "");
@@ -1682,7 +1687,9 @@ export async function deleteCallLog(logId: string): Promise<void> {
   const uid = auth?.currentUser?.uid;
   if (!uid || !db || !logId) return;
   try {
-    await deleteDoc(doc(db, "callLogs", logId));
+    await updateDoc(doc(db, "callLogs", logId), {
+      deletedBy: arrayUnion(uid)
+    });
   } catch {
     // Ignore offline
   }

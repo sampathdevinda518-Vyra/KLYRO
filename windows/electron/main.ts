@@ -522,12 +522,18 @@ function registerIpc(): void {
         callerUsername: string;
         subtitle?: string;
         initials?: string;
+        photoUrl?: string;
       }
     ) => {
       showCallPopupWindow(payload);
     }
   );
   ipcMain.on("call:close-popup", () => closeCallPopupWindow());
+  ipcMain.on("window:set-content-protection", (_, enabled: boolean) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setContentProtection(Boolean(enabled));
+    }
+  });
 }
 
 function closeCallPopupWindow(): void {
@@ -551,6 +557,7 @@ function showCallPopupWindow(payload: {
   callerUsername: string;
   subtitle?: string;
   initials?: string;
+  photoUrl?: string;
 }): void {
   closeCallPopupWindow();
   const display = screen.getPrimaryDisplay();
@@ -584,6 +591,14 @@ function showCallPopupWindow(payload: {
   const safeName = escapeHtml(payload.callerName || payload.callerUsername || "KLYRO Call").slice(0, 48);
   const safeSub = escapeHtml(payload.subtitle || "Incoming voice call").slice(0, 64);
   const safeInit = escapeHtml((payload.initials || safeName.slice(0, 2) || "KY").toUpperCase()).slice(0, 2);
+  const rawPhoto = typeof payload.photoUrl === "string" ? payload.photoUrl.trim() : "";
+  const validPhoto =
+    rawPhoto.startsWith("https://") || rawPhoto.startsWith("data:image/")
+      ? escapeHtml(rawPhoto)
+      : "";
+  const avatarHtml = validPhoto
+    ? `<img class="avatar-img" src="${validPhoto}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" /><div class="avatar" style="display:none">${safeInit}</div>`
+    : `<div class="avatar">${safeInit}</div>`;
 
   const html = `<!doctype html>
 <html><head><meta charset="utf-8"><style>
@@ -592,6 +607,7 @@ function showCallPopupWindow(payload: {
   .card{-webkit-app-region:drag;cursor:move;background:linear-gradient(135deg,#240d10 0%,#0f0f12 100%);border:1px solid rgba(242,15,22,0.52);border-radius:20px;padding:14px 16px;color:#fff;box-shadow:0 12px 32px rgba(0,0,0,0.7);display:flex;flex-direction:column;gap:12px;height:136px;justify-content:space-between;}
   .top{display:flex;align-items:center;gap:12px;}
   .avatar{width:46px;height:46px;border-radius:50%;background:linear-gradient(135deg,#f20f16,#9e0b10);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;flex-shrink:0;box-shadow:0 0 0 3px rgba(242,15,22,0.22);}
+  .avatar-img{width:46px;height:46px;border-radius:50%;object-fit:cover;flex-shrink:0;box-shadow:0 0 0 3px rgba(242,15,22,0.28);background:#1a0809;}
   .meta{min-width:0;flex:1;}
   .name{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .sub{font-size:12px;color:#fca5a5;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -604,7 +620,7 @@ function showCallPopupWindow(payload: {
 </style></head><body>
   <div class="card">
     <div class="top">
-      <div class="avatar">${safeInit}</div>
+      ${avatarHtml}
       <div class="meta">
         <div class="name">${safeName}</div>
         <div class="sub">${safeSub}</div>

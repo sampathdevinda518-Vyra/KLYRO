@@ -281,6 +281,7 @@ data class CallLogEntry(
     val callType: String = CallType.AUDIO.name,
     val status: String = "COMPLETED",
     val durationSec: Long = 0L,
+    val deletedBy: List<String> = emptyList(),
     val createdAt: Timestamp? = null
 ) {
     val isVideo: Boolean get() = callType == CallType.VIDEO.name

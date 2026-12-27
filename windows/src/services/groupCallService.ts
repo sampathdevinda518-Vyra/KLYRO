@@ -192,7 +192,7 @@ export class DesktopGroupCallController {
     const db = requireDb();
     const q = query(
       collection(db, "groupCalls"),
-      where("invitedUids", "array-contains", myUid)
+      where("participantUids", "array-contains", myUid)
     );
     return onSnapshot(
       q,
@@ -205,6 +205,7 @@ export class DesktopGroupCallController {
           const docData: GroupCallDoc = { id: ch.doc.id, ...raw };
           if (this.declinedIds.has(docData.id)) continue;
           if (docData.status === "ENDED") continue;
+          if (!docData.invitedUids?.includes(myUid)) continue;
           if (docData.activeUids?.includes(myUid)) continue;
           const createdMs = timestampToMs(docData.createdAt);
           if (createdMs > 0 && now - createdMs > STALE_MS) continue;
@@ -230,7 +231,9 @@ export class DesktopGroupCallController {
           break;
         }
       },
-      () => {}
+      (err) => {
+        console.warn("Incoming group call listener error:", err);
+      }
     );
   }
 
@@ -269,7 +272,8 @@ export class DesktopGroupCallController {
   async startAdHocGroupCall(
     me: UserProfile,
     callTitle: string,
-    invitees: GroupCallParticipant[]
+    invitees: GroupCallParticipant[],
+    delayStartMs = 0
   ): Promise<void> {
     if (this.state.phase !== "idle") {
       this.cb.onError?.("End current call first.");
@@ -288,6 +292,9 @@ export class DesktopGroupCallController {
     if (all.length < 2) {
       this.cb.onError?.("Select at least one person to call.");
       return;
+    }
+    if (delayStartMs > 0) {
+      await new Promise((r) => window.setTimeout(r, delayStartMs));
     }
     await this.createGroupCall(me, callTitle.slice(0, 58) || "Group Voice Call", "", undefined, all);
   }

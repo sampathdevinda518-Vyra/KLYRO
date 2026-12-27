@@ -474,16 +474,70 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   }, [activeThreadKind, activeThreadId]);
 
-  // Auto-scroll on new messages when search isn't active
+  const lastScrolledThreadRef = useRef<string | null>(null);
+  const pinBottomUntilRef = useRef<number>(0);
+
+  // Auto-scroll reliably to the absolute bottom on thread open and on new messages
   useEffect(() => {
     if (inChatSearchOpen && inChatQuery.trim()) return;
     const el = scrollContainerRef.current;
     if (!el) return;
-    el.scrollTo({
-      top: el.scrollHeight,
-      behavior: messages.length <= 1 ? "auto" : "smooth"
+
+    const threadKey = activeThreadId ? `${activeThreadKind}:${activeThreadId}` : null;
+    const isThreadSwitch = threadKey !== lastScrolledThreadRef.current;
+    const scrollToBottom = (behavior: ScrollBehavior) => {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    };
+
+    if (isThreadSwitch) {
+      lastScrolledThreadRef.current = threadKey;
+      pinBottomUntilRef.current = Date.now() + 2000;
+      scrollToBottom("auto");
+      const raf1 = window.requestAnimationFrame(() => {
+        scrollToBottom("auto");
+        window.requestAnimationFrame(() => scrollToBottom("auto"));
+      });
+      const t1 = window.setTimeout(() => scrollToBottom("auto"), 120);
+      const t2 = window.setTimeout(() => scrollToBottom("auto"), 360);
+      const t3 = window.setTimeout(() => scrollToBottom("auto"), 850);
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.clearTimeout(t1);
+        window.clearTimeout(t2);
+        window.clearTimeout(t3);
+      };
+    }
+
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 260 || messages.length <= 1) {
+      scrollToBottom(messages.length <= 1 ? "auto" : "smooth");
+    }
+  }, [messages.length, activeThreadId, activeThreadKind, inChatSearchOpen, inChatQuery]);
+
+  // Re-pin scroll to bottom when encrypted photos/videos expand height shortly after opening a chat
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (inChatSearchOpen && inChatQuery.trim()) return;
+      if (Date.now() <= pinBottomUntilRef.current) {
+        el.scrollTop = el.scrollHeight;
+      }
     });
-  }, [messages.length, activeThreadId]);
+    const observeChildren = () => {
+      for (const child of Array.from(el.children)) {
+        observer.observe(child);
+      }
+    };
+    observeChildren();
+    const mutObserver =
+      typeof MutationObserver !== "undefined" ? new MutationObserver(observeChildren) : null;
+    mutObserver?.observe(el, { childList: true });
+    return () => {
+      observer.disconnect();
+      mutObserver?.disconnect();
+    };
+  }, [activeThreadId, activeThreadKind, inChatSearchOpen, inChatQuery]);
 
   useEffect(() => {
     const closeMenu = () => {

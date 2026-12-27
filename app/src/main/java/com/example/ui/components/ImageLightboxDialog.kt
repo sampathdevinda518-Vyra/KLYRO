@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,10 +54,12 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.media.FreeCloudImageService
 import com.example.media.MediaCompression
 import com.example.media.MediaDownloadHelper
@@ -70,6 +77,7 @@ fun ImageLightboxDialog(
     isEncrypted: Boolean = false,
     chatId: String? = null,
     encKeys: Map<String, Map<String, String>> = emptyMap(),
+    isProfilePhoto: Boolean = false,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -115,6 +123,26 @@ fun ImageLightboxDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = true)
     ) {
+        val view = LocalView.current
+        DisposableEffect(isProfilePhoto, view, context) {
+            val activityWindow = context.findHostActivity()?.window
+            val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+            val hadActivitySecure =
+                ((activityWindow?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
+            val hadDialogSecure =
+                ((dialogWindow?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE) != 0
+
+            if (isProfilePhoto) {
+                activityWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            onDispose {
+                if (isProfilePhoto) {
+                    if (!hadActivitySecure) activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                    if (!hadDialogSecure) dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+        }
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -197,41 +225,43 @@ fun ImageLightboxDialog(
                     .statusBarsPadding()
                     .padding(16.dp)
             ) {
-                IconButton(
-                    enabled = !downloading,
-                    onClick = {
-                        downloading = true
-                        scope.launch {
-                            val myUid = Firebase.auth.currentUser?.uid.orEmpty()
-                            val res = MediaDownloadHelper.saveMediaToDownloads(
-                                context = context,
-                                source = imageSource,
-                                fileName = "klyro_photo_${System.currentTimeMillis()}.jpg",
-                                mimeType = "image/jpeg",
-                                isEncrypted = isEncrypted,
-                                chatId = chatId,
-                                myUid = myUid,
-                                encKeys = encKeys
-                            )
-                            downloading = false
-                            Toast.makeText(
-                                context,
-                                res.getOrElse { it.message ?: "Download failed" },
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    },
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .testTag("lightbox_download_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Download,
-                        contentDescription = "Download photo",
-                        tint = TextPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
+                if (!isProfilePhoto) {
+                    IconButton(
+                        enabled = !downloading,
+                        onClick = {
+                            downloading = true
+                            scope.launch {
+                                val myUid = Firebase.auth.currentUser?.uid.orEmpty()
+                                val res = MediaDownloadHelper.saveMediaToDownloads(
+                                    context = context,
+                                    source = imageSource,
+                                    fileName = "klyro_photo_${System.currentTimeMillis()}.jpg",
+                                    mimeType = "image/jpeg",
+                                    isEncrypted = isEncrypted,
+                                    chatId = chatId,
+                                    myUid = myUid,
+                                    encKeys = encKeys
+                                )
+                                downloading = false
+                                Toast.makeText(
+                                    context,
+                                    res.getOrElse { it.message ?: "Download failed" },
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .testTag("lightbox_download_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = "Download photo",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onDismiss,
@@ -250,4 +280,10 @@ fun ImageLightboxDialog(
             }
         }
     }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }

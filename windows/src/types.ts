@@ -273,9 +273,11 @@ export interface WyzeDesktopBridge {
     callerUsername: string;
     subtitle?: string;
     initials?: string;
+    photoUrl?: string;
   }) => void;
   closeIncomingCallPopup: () => void;
   onCallPopupAction: (cb: (payload: { action: "answer" | "decline"; callId: string }) => void) => () => void;
+  setContentProtection: (enabled: boolean) => void;
   notifyShutdownReady: () => void;
   minimizeWindow: () => void;
   toggleMaximizeWindow: () => void;

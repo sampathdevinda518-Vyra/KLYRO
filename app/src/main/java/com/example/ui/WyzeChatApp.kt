@@ -1072,6 +1072,7 @@ fun WyzeChatApp(
                         isEncrypted = payload.isEncrypted,
                         chatId = payload.chatId,
                         encKeys = payload.encKeys,
+                        isProfilePhoto = payload.isProfilePhoto,
                         onDismiss = viewModel::closeLightbox
                     )
                 }
@@ -1201,29 +1202,48 @@ fun WyzeChatApp(
                 // Viewed Peer / Self Quick Profile Dialog
                 viewedProfile?.let { target ->
                     val isSelf = target.userId == profile.userId
+                    val targetEntry = DirectoryEntry(
+                        docId = target.username,
+                        userId = target.userId,
+                        username = target.username,
+                        displayName = target.displayName,
+                        photoUrl = target.photoUrl,
+                        avatarInitials = target.initials
+                    )
+                    val matchingFriendship = friendships.firstOrNull {
+                        target.userId in it.uids || target.userId == it.userA || target.userId == it.userB
+                    }
+                    val friendState = when {
+                        isSelf -> com.example.ui.components.ProfileFriendState.ACCEPTED
+                        matchingFriendship == null -> com.example.ui.components.ProfileFriendState.NONE
+                        matchingFriendship.isAccepted -> com.example.ui.components.ProfileFriendState.ACCEPTED
+                        matchingFriendship.isIncomingFor(profile.userId) -> com.example.ui.components.ProfileFriendState.INCOMING_PENDING
+                        matchingFriendship.isOutgoingFor(profile.userId) -> com.example.ui.components.ProfileFriendState.OUTGOING_PENDING
+                        else -> com.example.ui.components.ProfileFriendState.NONE
+                    }
                     UserProfileDialog(
                         profile = target,
                         presence = peerPresenceMap[target.userId],
                         nowMs = nowMs,
                         isSelf = isSelf,
                         selfEmail = if (isSelf) (profile.email?.takeIf { it.isNotBlank() } ?: googleEmail) else null,
+                        friendState = friendState,
+                        onAddFriend = if (!isSelf && friendState == com.example.ui.components.ProfileFriendState.NONE) {
+                            { viewModel.sendFriendRequest(profile, targetEntry) }
+                        } else null,
+                        onConfirmFriend = if (!isSelf && friendState == com.example.ui.components.ProfileFriendState.INCOMING_PENDING && matchingFriendship != null) {
+                            { viewModel.acceptFriendRequest(matchingFriendship.id, profile) }
+                        } else null,
                         onMessageClick = if (!isSelf) {
                             {
                                 currentTab = WyzeTab.CHATS
                                 viewModel.startChatWith(
                                     me = profile,
-                                    peer = DirectoryEntry(
-                                        docId = target.username,
-                                        userId = target.userId,
-                                        username = target.username,
-                                        displayName = target.displayName,
-                                        photoUrl = target.photoUrl,
-                                        avatarInitials = target.initials
-                                    )
+                                    peer = targetEntry
                                 )
                             }
                         } else null,
-                        onPhotoClick = { url -> viewModel.openLightbox(url) },
+                        onPhotoClick = { url -> viewModel.openProfilePhotoLightbox(url) },
                         onDismiss = viewModel::closeViewedProfile
                     )
                 }
@@ -1360,7 +1380,8 @@ fun WyzeChatApp(
                                 groupCallManager.startAdHocGroupCall(
                                     me = profile,
                                     callTitle = "${currentPeer.displayName}, ${person.displayName}",
-                                    invitees = listOf(currentPeer, person)
+                                    invitees = listOf(currentPeer, person),
+                                    delayStartMs = 350L
                                 )
                             }
                         }

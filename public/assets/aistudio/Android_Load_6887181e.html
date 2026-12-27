@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>KLYRO Red Liquid Loader</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: 'Segoe UI', Roboto, Arial, sans-serif;
+      background: #0b0506;
+      color: #f5e9e9;
+      overflow: hidden;
+    }
+
+    #loader {
+      position: fixed;
+      inset: 0;
+      background: #0b0506;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      z-index: 9999;
+      transition: opacity 0.7s ease, visibility 0.7s ease;
+    }
+
+    #loader.hide {
+      opacity: 0;
+      visibility: hidden;
+    }
+
+    #loader svg {
+      width: min(76vw, 340px);
+      height: auto;
+      overflow: visible;
+    }
+
+    .wave-back {
+      fill: #8b0000;
+      opacity: 0.85;
+    }
+
+    .wave-front {
+      fill: #ff2a2a;
+    }
+
+    .bubble {
+      fill: rgba(255, 255, 255, 0.35);
+    }
+
+    .percent {
+      color: #a86a6a;
+      font-size: 1rem;
+      letter-spacing: 4px;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="loader">
+    <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <clipPath id="klyroLogoClip">
+          <path d="M 342 52
+                   C 235 20, 108 66, 66 174
+                   C 40 242, 52 315, 92 368
+                   L 44 494
+                   L 164 438
+                   C 220 462, 286 462, 342 436
+                   L 318 392
+                   C 264 414, 202 412, 152 384
+                   L 116 402
+                   L 138 342
+                   C 104 298, 96 238, 116 184
+                   C 150 96, 250 62, 336 96 Z" />
+
+          <path d="M 154 148
+                   L 216 148
+                   L 216 242
+                   L 398 56
+                   L 474 56
+                   L 292 246
+                   L 456 426
+                   L 382 426
+                   L 252 284
+                   L 216 322
+                   L 216 376
+                   L 154 376 Z" />
+
+          <path d="M 442 152
+                   C 482 212, 480 296, 434 354
+                   L 354 262 Z" />
+        </clipPath>
+      </defs>
+
+      <!-- Empty dark logo base -->
+      <g clip-path="url(#klyroLogoClip)">
+        <rect x="0" y="0" width="512" height="512" fill="#1a0809" />
+      </g>
+
+      <!-- Subtle red outline -->
+      <g fill="none" stroke="#6b1a1f" stroke-width="4">
+        <path d="M 342 52 C 235 20, 108 66, 66 174 C 40 242, 52 315, 92 368 L 44 494 L 164 438 C 220 462, 286 462, 342 436 L 318 392 C 264 414, 202 412, 152 384 L 116 402 L 138 342 C 104 298, 96 238, 116 184 C 150 96, 250 62, 336 96 Z" />
+        <path d="M 154 148 L 216 148 L 216 242 L 398 56 L 474 56 L 292 246 L 456 426 L 382 426 L 252 284 L 216 322 L 216 376 L 154 376 Z" />
+        <path d="M 442 152 C 482 212, 480 296, 434 354 L 354 262 Z" />
+      </g>
+
+      <!-- Red liquid rising inside the logo -->
+      <g clip-path="url(#klyroLogoClip)">
+        <g id="liquid" transform="translate(0, 540)">
+          <path class="wave-back" id="waveBack" d="" />
+          <path class="wave-front" id="waveFront" d="" />
+          <circle class="bubble" id="b1" cx="135" cy="560" r="8" />
+          <circle class="bubble" id="b2" cx="220" cy="560" r="12" />
+          <circle class="bubble" id="b3" cx="315" cy="560" r="7" />
+          <circle class="bubble" id="b4" cx="410" cy="560" r="10" />
+        </g>
+      </g>
+    </svg>
+
+    <div class="percent" id="percent">0%</div>
+  </div>
+
+  <script>
+    (function () {
+      var loader = document.getElementById('loader');
+      var liquid = document.getElementById('liquid');
+      var waveBack = document.getElementById('waveBack');
+      var waveFront = document.getElementById('waveFront');
+      var percent = document.getElementById('percent');
+      var bubbles = [
+        document.getElementById('b1'),
+        document.getElementById('b2'),
+        document.getElementById('b3'),
+        document.getElementById('b4')
+      ];
+
+      var duration = 3200;
+      var bottomY = 540;
+      var topY = 25;
+      var start = null;
+
+      function wavePath(time, amplitude, wavelength, phase) {
+        var d = 'M -600 900 L -600 0';
+        for (var x = -600; x <= 1100; x += 12) {
+          var y = Math.sin((x / wavelength) + time * phase) * amplitude;
+          d += ' L ' + x + ' ' + y.toFixed(2);
+        }
+        d += ' L 1100 900 Z';
+        return d;
+      }
+
+      function step(timestamp) {
+        if (!start) start = timestamp;
+        var elapsed = timestamp - start;
+        var progress = Math.min(elapsed / duration, 1);
+        var eased = 1 - Math.pow(1 - progress, 2);
+        var t = elapsed / 1000;
+
+        var y = bottomY - (bottomY - topY) * eased;
+        liquid.setAttribute('transform', 'translate(0,' + y.toFixed(2) + ')');
+
+        waveBack.setAttribute('d', wavePath(t, 16, 75, -3));
+        waveFront.setAttribute('d', wavePath(t, 12, 58, 4));
+
+        bubbles.forEach(function (b, i) {
+          var rise = ((t * (80 + i * 22) + i * 120) % 520);
+          b.setAttribute('cy', (580 - rise).toFixed(1));
+        });
+
+        percent.textContent = Math.round(eased * 100) + '%';
+
+        if (progress < 1) {
+          requestAnimationFrame(step);
+        } else {
+          setTimeout(function () {
+            loader.classList.add('hide');
+          }, 400);
+        }
+      }
+
+      requestAnimationFrame(step);
+    })();
+  </script>
+</body>
+</html>

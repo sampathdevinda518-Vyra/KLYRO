@@ -545,6 +545,8 @@ select {
 .msg-photo-frame .msg-photo {
   margin-bottom: 0;
   border-radius: 18px;
+  max-width: min(300px, 64vw);
+  max-height: 380px;
 }
 .msg-photo-meta-pill {
   position: absolute;
@@ -610,11 +612,12 @@ select {
 
 .msg-photo {
   display: block;
-  width: 100%;
-  max-width: 340px;
-  max-height: 320px;
-  object-fit: cover;
-  border-radius: 12px;
+  width: auto;
+  height: auto;
+  max-width: min(300px, 64vw);
+  max-height: 380px;
+  object-fit: contain;
+  border-radius: 14px;
   cursor: pointer;
   margin-bottom: 4px;
 }

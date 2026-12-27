@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -412,30 +413,34 @@ fun WyzeMessageBubble(
                                     }
                                 }
                                 when (val st = loadState) {
-                                    is PhotoLoadState.Loaded -> Box(
-                                        modifier = Modifier.clip(RoundedCornerShape(if (isFramelessPhoto) 18.dp else 12.dp))
-                                    ) {
-                                        Image(
-                                            bitmap = st.bitmap,
-                                            contentDescription = "Shared photo, tap to zoom",
-                                            contentScale = ContentScale.Crop,
-                                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 140.dp, max = 280.dp)
-                                                .clip(RoundedCornerShape(if (isFramelessPhoto) 18.dp else 12.dp))
-                                                .combinedClickable(
-                                                    onClick = {
-                                                        if (message.isEncrypted && chatId.isNotBlank() && onOpenEncryptedLightbox != null) {
-                                                            onOpenEncryptedLightbox(imgSource, chatId, message.encKeys)
-                                                        } else {
-                                                            onOpenLightbox(imgSource)
-                                                        }
-                                                    },
-                                                    onLongClick = { onLongPressMessage(message) }
-                                                )
-                                                .testTag("chat_photo_thumb")
-                                        )
+                                    is PhotoLoadState.Loaded -> {
+                                        val naturalRatio = (st.bitmap.width.toFloat() / st.bitmap.height.coerceAtLeast(1).toFloat())
+                                            .coerceIn(0.58f, 1.95f)
+                                        Box(
+                                            modifier = Modifier.clip(RoundedCornerShape(if (isFramelessPhoto) 18.dp else 12.dp))
+                                        ) {
+                                            Image(
+                                                bitmap = st.bitmap,
+                                                contentDescription = "Shared photo, tap to zoom",
+                                                contentScale = ContentScale.Fit,
+                                                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                                                modifier = Modifier
+                                                    .widthIn(min = 120.dp, max = 270.dp)
+                                                    .heightIn(max = 380.dp)
+                                                    .aspectRatio(naturalRatio)
+                                                    .clip(RoundedCornerShape(if (isFramelessPhoto) 18.dp else 12.dp))
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            if (message.isEncrypted && chatId.isNotBlank() && onOpenEncryptedLightbox != null) {
+                                                                onOpenEncryptedLightbox(imgSource, chatId, message.encKeys)
+                                                            } else {
+                                                                onOpenLightbox(imgSource)
+                                                            }
+                                                        },
+                                                        onLongClick = { onLongPressMessage(message) }
+                                                    )
+                                                    .testTag("chat_photo_thumb")
+                                            )
                                         if (isFramelessPhoto) {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
@@ -478,6 +483,7 @@ fun WyzeMessageBubble(
                                                     )
                                                 }
                                             }
+                                        }
                                         }
                                     }
                                     PhotoLoadState.Loading -> Box(
