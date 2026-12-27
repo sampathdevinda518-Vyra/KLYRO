@@ -1,10 +1,13 @@
-name: KLYRO Combined Release (Optional)
+name: KLYRO Release (Android & Windows)
 
 on:
+  push:
+    tags:
+      - "v*.*.*"
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version for both Android & Windows (e.g. 1.0.5)"
+        description: "Release version (e.g. 1.0.2)"
         required: true
         type: string
 
