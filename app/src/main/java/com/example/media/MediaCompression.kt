@@ -9,6 +9,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +18,6 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 
 data class CompressedImage(
@@ -34,7 +34,16 @@ data class CompressedImage(
 object MediaCompression {
     private const val MAX_INPUT_BYTES = 25 * 1024 * 1024 // 25 MB safety cap
     private const val MAX_BASE64_CHARS = 420_000
-    private val decodeCache = ConcurrentHashMap<String, ImageBitmap>()
+    private val decodeBudgetBytes = (Runtime.getRuntime().maxMemory() / 16L)
+        .coerceIn(12L * 1024L * 1024L, 24L * 1024L * 1024L)
+        .toInt()
+    private val decodeCache = object : LruCache<String, ImageBitmap>(decodeBudgetBytes) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.width.toLong() * value.height.toLong() * 4L)
+                .coerceAtLeast(1024L)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+    }
 
     /**
      * Reads the URI content exactly once into memory. Works reliably with Android Photo Picker,
@@ -263,7 +272,7 @@ object MediaCompression {
     }
 
     fun decodeImageBitmap(cacheKey: String, base64OrDataUrl: String): ImageBitmap? {
-        decodeCache[cacheKey]?.let { return it }
+        decodeCache.get(cacheKey)?.let { return it }
         return try {
             val cleanBase64 = (if (base64OrDataUrl.contains(",")) {
                 base64OrDataUrl.substringAfter(",")
@@ -274,8 +283,7 @@ object MediaCompression {
             val bytes = Base64.decode(cleanBase64, Base64.DEFAULT)
             val bmp = decodeBytesBounded(bytes, 1600) ?: return null
             val imageBitmap = bmp.asImageBitmap()
-            if (decodeCache.size > 64) decodeCache.clear()
-            decodeCache[cacheKey] = imageBitmap
+            decodeCache.put(cacheKey, imageBitmap)
             imageBitmap
         } catch (_: Exception) {
             null

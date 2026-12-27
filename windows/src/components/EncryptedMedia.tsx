@@ -18,7 +18,7 @@ interface EncryptedPhotoProps {
   onOpenLightbox: (src: string) => void;
 }
 
-export const EncryptedPhoto: React.FC<EncryptedPhotoProps> = ({
+export const EncryptedPhoto: React.FC<EncryptedPhotoProps> = React.memo(({
   messageId,
   chatId,
   myUid,
@@ -79,11 +79,13 @@ export const EncryptedPhoto: React.FC<EncryptedPhotoProps> = ({
     <img
       src={src}
       alt="Shared photo"
+      loading="lazy"
+      decoding="async"
       className="msg-photo"
       onClick={() => onOpenLightbox(src)}
     />
   );
-};
+});
 
 interface EncryptedVideoProps {
   messageId: string;
@@ -95,7 +97,7 @@ interface EncryptedVideoProps {
   encKeys?: Record<string, WrappedKeyEntry>;
 }
 
-export const EncryptedVideo: React.FC<EncryptedVideoProps> = ({
+export const EncryptedVideo: React.FC<EncryptedVideoProps> = React.memo(({
   messageId,
   chatId,
   myUid,
@@ -160,7 +162,7 @@ export const EncryptedVideo: React.FC<EncryptedVideoProps> = ({
       className="msg-video"
     />
   );
-};
+});
 
 interface EncryptedFileCardProps {
   messageId: string;
@@ -175,7 +177,7 @@ interface EncryptedFileCardProps {
   onNotify: (msg: string) => void;
 }
 
-export const EncryptedFileCard: React.FC<EncryptedFileCardProps> = ({
+export const EncryptedFileCard: React.FC<EncryptedFileCardProps> = React.memo(({
   messageId,
   chatId,
   myUid,
@@ -275,4 +277,4 @@ export const EncryptedFileCard: React.FC<EncryptedFileCardProps> = ({
       </button>
     </div>
   );
-};
+});

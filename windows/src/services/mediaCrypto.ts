@@ -35,8 +35,95 @@ export interface DeviceIdentity {
 
 let cachedIdentity: DeviceIdentity | null = null;
 let cachedPrivateKey: CryptoKey | null = null;
+const MAX_OBJECT_URL_ENTRIES = 60;
+const MAX_BYTES_CACHE_ENTRIES = 80;
+const MAX_BYTES_CACHE_TOTAL = 64 * 1024 * 1024; // 64 MB RAM cap
+const MAX_SINGLE_CACHED_BLOB = 16 * 1024 * 1024; // Skip pinning >16 MB blobs in JS heap
+
 const decryptedObjectUrlCache = new Map<string, string>();
 const decryptedBytesCache = new Map<string, { bytes: Uint8Array; mime: string }>();
+let decryptedBytesCacheSize = 0;
+const inFlightDecryptBytes = new Map<string, Promise<{ bytes: Uint8Array; mime: string } | null>>();
+
+function getCachedBytes(key: string): { bytes: Uint8Array; mime: string } | undefined {
+  const val = decryptedBytesCache.get(key);
+  if (!val) return undefined;
+  // Refresh LRU order
+  decryptedBytesCache.delete(key);
+  decryptedBytesCache.set(key, val);
+  return val;
+}
+
+function setCachedBytes(key: string, entry: { bytes: Uint8Array; mime: string }): void {
+  const size = entry.bytes.byteLength;
+  if (size > MAX_SINGLE_CACHED_BLOB) return;
+  const existing = decryptedBytesCache.get(key);
+  if (existing) {
+    decryptedBytesCacheSize -= existing.bytes.byteLength;
+    decryptedBytesCache.delete(key);
+  }
+  while (
+    (decryptedBytesCache.size >= MAX_BYTES_CACHE_ENTRIES ||
+      decryptedBytesCacheSize + size > MAX_BYTES_CACHE_TOTAL) &&
+    decryptedBytesCache.size > 0
+  ) {
+    const oldestKey = decryptedBytesCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = decryptedBytesCache.get(oldestKey);
+    if (oldest) decryptedBytesCacheSize -= oldest.bytes.byteLength;
+    decryptedBytesCache.delete(oldestKey);
+  }
+  decryptedBytesCache.set(key, entry);
+  decryptedBytesCacheSize += size;
+}
+
+function getCachedObjectUrl(key: string): string | undefined {
+  const url = decryptedObjectUrlCache.get(key);
+  if (!url) return undefined;
+  decryptedObjectUrlCache.delete(key);
+  decryptedObjectUrlCache.set(key, url);
+  return url;
+}
+
+function setCachedObjectUrl(key: string, url: string): void {
+  const existing = decryptedObjectUrlCache.get(key);
+  if (existing && existing !== url) {
+    try {
+      URL.revokeObjectURL(existing);
+    } catch {
+      // ignore
+    }
+    decryptedObjectUrlCache.delete(key);
+  }
+  while (decryptedObjectUrlCache.size >= MAX_OBJECT_URL_ENTRIES && decryptedObjectUrlCache.size > 0) {
+    const oldestKey = decryptedObjectUrlCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestUrl = decryptedObjectUrlCache.get(oldestKey);
+    decryptedObjectUrlCache.delete(oldestKey);
+    if (oldestUrl) {
+      try {
+        URL.revokeObjectURL(oldestUrl);
+      } catch {
+        // ignore
+      }
+    }
+  }
+  decryptedObjectUrlCache.set(key, url);
+}
+
+export function clearDecryptedMediaCaches(): void {
+  for (const url of decryptedObjectUrlCache.values()) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // ignore
+    }
+  }
+  decryptedObjectUrlCache.clear();
+  decryptedBytesCache.clear();
+  decryptedBytesCacheSize = 0;
+  inFlightDecryptBytes.clear();
+}
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -265,26 +352,38 @@ export async function fetchAndDecryptMediaBytes(
   encKeys?: Record<string, WrappedKeyEntry> | null,
   encMime?: string | null
 ): Promise<{ bytes: Uint8Array; mime: string } | null> {
-  const cached = decryptedBytesCache.get(cacheKey);
+  const cached = getCachedBytes(cacheKey);
   if (cached) return cached;
 
-  const cek = await unwrapContentKey(chatId, myUid, encKeys);
-  if (!cek) return null;
+  const existingPromise = inFlightDecryptBytes.get(cacheKey);
+  if (existingPromise) return existingPromise;
 
-  let cipherBytes: Uint8Array;
-  if (urlOrBase64.startsWith("http://") || urlOrBase64.startsWith("https://")) {
-    const res = await fetch(urlOrBase64);
-    if (!res.ok) return null;
-    cipherBytes = new Uint8Array(await res.arrayBuffer());
-  } else {
-    const rawB64 = urlOrBase64.includes(",") ? urlOrBase64.split(",")[1] : urlOrBase64;
-    cipherBytes = base64ToBytes(rawB64);
-  }
+  const task = (async () => {
+    try {
+      const cek = await unwrapContentKey(chatId, myUid, encKeys);
+      if (!cek) return null;
 
-  const plain = await decryptMediaBytes(cipherBytes, cek);
-  const entry = { bytes: plain, mime: encMime || "application/octet-stream" };
-  decryptedBytesCache.set(cacheKey, entry);
-  return entry;
+      let cipherBytes: Uint8Array;
+      if (urlOrBase64.startsWith("http://") || urlOrBase64.startsWith("https://")) {
+        const res = await fetch(urlOrBase64);
+        if (!res.ok) return null;
+        cipherBytes = new Uint8Array(await res.arrayBuffer());
+      } else {
+        const rawB64 = urlOrBase64.includes(",") ? urlOrBase64.split(",")[1] : urlOrBase64;
+        cipherBytes = base64ToBytes(rawB64);
+      }
+
+      const plain = await decryptMediaBytes(cipherBytes, cek);
+      const entry = { bytes: plain, mime: encMime || "application/octet-stream" };
+      setCachedBytes(cacheKey, entry);
+      return entry;
+    } finally {
+      inFlightDecryptBytes.delete(cacheKey);
+    }
+  })();
+
+  inFlightDecryptBytes.set(cacheKey, task);
+  return task;
 }
 
 export async function fetchAndDecryptObjectUrl(
@@ -295,7 +394,7 @@ export async function fetchAndDecryptObjectUrl(
   encKeys?: Record<string, WrappedKeyEntry> | null,
   encMime?: string | null
 ): Promise<string | null> {
-  const cached = decryptedObjectUrlCache.get(cacheKey);
+  const cached = getCachedObjectUrl(cacheKey);
   if (cached) return cached;
 
   const decrypted = await fetchAndDecryptMediaBytes(cacheKey, urlOrBase64, chatId, myUid, encKeys, encMime);
@@ -303,7 +402,7 @@ export async function fetchAndDecryptObjectUrl(
 
   const blob = new Blob([toArrayBuffer(decrypted.bytes)], { type: decrypted.mime });
   const objectUrl = URL.createObjectURL(blob);
-  decryptedObjectUrlCache.set(cacheKey, objectUrl);
+  setCachedObjectUrl(cacheKey, objectUrl);
   return objectUrl;
 }
 

@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -175,9 +176,13 @@ class ChatViewModel(
     private val _conversationPageLimit = MutableStateFlow(45L)
     val conversationPageLimit: StateFlow<Long> = _conversationPageLimit.asStateFlow()
 
-    // In-memory message caches for instant zero-spinner chat opening
-    private val dmMessageCache = mutableMapOf<String, List<ChatMessage>>()
-    private val groupMessageCache = mutableMapOf<String, List<ChatMessage>>()
+    // Bounded LRU in-memory message caches for instant zero-spinner chat opening without RAM growth
+    private val dmMessageCache = object : LinkedHashMap<String, List<ChatMessage>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ChatMessage>>?): Boolean = size > 16
+    }
+    private val groupMessageCache = object : LinkedHashMap<String, List<ChatMessage>>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ChatMessage>>?): Boolean = size > 16
+    }
 
     val messagesState: StateFlow<UiState<List<ChatMessage>>> = combine(
         _activeConversationId,
@@ -420,10 +425,15 @@ class ChatViewModel(
     private fun startPlaybackTicker() {
         playbackTickerJob?.cancel()
         playbackTickerJob = viewModelScope.launch {
-            while (true) {
-                voiceNoteManager.pollPosition()
-                delay(90L)
-            }
+            voiceNoteManager.playbackState
+                .map { it.isPlaying }
+                .distinctUntilChanged()
+                .collectLatest { playing ->
+                    while (playing) {
+                        voiceNoteManager.pollPosition()
+                        delay(90L)
+                    }
+                }
         }
     }
 

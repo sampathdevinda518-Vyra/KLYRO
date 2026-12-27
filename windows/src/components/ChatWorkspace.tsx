@@ -514,10 +514,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     }
   }, [messages.length, activeThreadId, activeThreadKind, inChatSearchOpen, inChatQuery]);
 
-  // Re-pin scroll to bottom when encrypted photos/videos expand height shortly after opening a chat
+  // Re-pin scroll to bottom when encrypted photos/videos expand height shortly after opening a chat,
+  // then auto-disconnect observers so zero layout CPU is spent while chatting/scrolling.
   useEffect(() => {
     const el = scrollContainerRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el || !activeThreadId || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (inChatSearchOpen && inChatQuery.trim()) return;
       if (Date.now() <= pinBottomUntilRef.current) {
@@ -533,7 +534,12 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
     const mutObserver =
       typeof MutationObserver !== "undefined" ? new MutationObserver(observeChildren) : null;
     mutObserver?.observe(el, { childList: true });
+    const stopTimer = window.setTimeout(() => {
+      observer.disconnect();
+      mutObserver?.disconnect();
+    }, 2200);
     return () => {
+      window.clearTimeout(stopTimer);
       observer.disconnect();
       mutObserver?.disconnect();
     };

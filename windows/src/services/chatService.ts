@@ -8,7 +8,9 @@ import {
   getDoc,
   getDocs,
   increment,
+  limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -561,19 +563,20 @@ export async function startOrOpenConversation(me: UserProfile, peer: DirectoryEn
 
 export function observeMessages(
   conversationId: string,
-  uid: string,
+  _uid: string,
   onData: (messages: ChatMessage[]) => void,
   onError: (message: string) => void
 ): Unsubscribe {
   const q = query(
     collection(requireDb(), "conversations", conversationId, "messages"),
-    where("participantUids", "array-contains", uid)
+    orderBy("createdAt", "desc"),
+    limit(120)
   );
   return onSnapshot(
     q,
     (snap) => {
       const list: ChatMessage[] = snap.docs
-        .map((docSnap) => parseMessageDoc(docSnap.id, docSnap.data()))
+        .map((docSnap) => parseMessageDoc(docSnap.id, docSnap.data({ serverTimestamps: "estimate" })))
         .sort(
           (a, b) =>
             (timestampToMs(a.createdAt) || Number.MAX_SAFE_INTEGER) -
@@ -1060,12 +1063,16 @@ export function observeGroupMessages(
   onData: (messages: ChatMessage[]) => void,
   onError: (message: string) => void
 ): Unsubscribe {
-  const col = collection(requireDb(), "groups", groupId, "messages");
+  const q = query(
+    collection(requireDb(), "groups", groupId, "messages"),
+    orderBy("createdAt", "desc"),
+    limit(120)
+  );
   return onSnapshot(
-    col,
+    q,
     (snap) => {
       const list = snap.docs
-        .map((docSnap) => parseMessageDoc(docSnap.id, docSnap.data()))
+        .map((docSnap) => parseMessageDoc(docSnap.id, docSnap.data({ serverTimestamps: "estimate" })))
         .sort(
           (a, b) =>
             (timestampToMs(a.createdAt) || Number.MAX_SAFE_INTEGER) -

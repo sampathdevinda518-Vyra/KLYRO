@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +18,6 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 
 sealed interface UploadedPhoto {
     data class CloudUrl(val url: String, val mime: String = "image/jpeg") : UploadedPhoto
@@ -42,7 +42,16 @@ object FreeCloudImageService {
     private const val CLOUD_JPEG_QUALITY = 82
     private const val MAX_DOWNLOAD_BYTES = 12 * 1024 * 1024
     private const val USER_AGENT = "Mozilla/5.0 (Android) WYZE-Chat/1.0"
-    private val memoryCache = ConcurrentHashMap<String, ImageBitmap>()
+    private val cacheBudgetBytes = (Runtime.getRuntime().maxMemory() / 10L)
+        .coerceIn(20L * 1024L * 1024L, 48L * 1024L * 1024L)
+        .toInt()
+    private val memoryCache = object : LruCache<String, ImageBitmap>(cacheBudgetBytes) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int =
+            (value.width.toLong() * value.height.toLong() * 4L)
+                .coerceAtLeast(1024L)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+    }
 
     suspend fun uploadImage(context: Context, uri: Uri): Result<UploadedPhoto> =
         withContext(Dispatchers.IO) {
@@ -91,8 +100,7 @@ object FreeCloudImageService {
             val diskFile = File(diskDir, sha256(url) + ".img")
             diskFile.writeBytes(bytes)
             MediaCompression.decodeBytesBounded(bytes, 1600)?.let { bmp ->
-                if (memoryCache.size > 40) memoryCache.clear()
-                memoryCache[url] = bmp.asImageBitmap()
+                memoryCache.put(url, bmp.asImageBitmap())
             }
         }
     }
@@ -155,7 +163,7 @@ object FreeCloudImageService {
             else PhotoLoadState.Failed("Could not open photo.")
         }
         if (!forceRefresh) {
-            memoryCache[source]?.let { return PhotoLoadState.Loaded(it) }
+            memoryCache.get(source)?.let { return PhotoLoadState.Loaded(it) }
         }
 
         return withContext(Dispatchers.IO) {
@@ -170,8 +178,7 @@ object FreeCloudImageService {
                     val bmp = MediaCompression.decodeBytesBounded(cachedBytes, 1800)
                     if (bmp != null) {
                         val imageBmp = bmp.asImageBitmap()
-                        if (memoryCache.size > 40) memoryCache.clear()
-                        memoryCache[source] = imageBmp
+                        memoryCache.put(source, imageBmp)
                         return@withContext PhotoLoadState.Loaded(imageBmp)
                     } else {
                         // Corrupt cache entry: delete and re-download
@@ -188,8 +195,7 @@ object FreeCloudImageService {
                 // Only cache to disk after decoding succeeds
                 runCatching { diskFile.writeBytes(data) }
                 val imageBmp = bmp.asImageBitmap()
-                if (memoryCache.size > 40) memoryCache.clear()
-                memoryCache[source] = imageBmp
+                memoryCache.put(source, imageBmp)
                 PhotoLoadState.Loaded(imageBmp)
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to load cloud photo: ${e.message}")
@@ -478,17 +484,16 @@ object FreeCloudImageService {
         myUid: String,
         encKeys: Map<String, Map<String, String>>
     ): PhotoLoadState {
-        memoryCache[cacheKey]?.let { return PhotoLoadState.Loaded(it) }
+        memoryCache.get(cacheKey)?.let { return PhotoLoadState.Loaded(it) }
         if (source.startsWith("https://")) {
-            memoryCache[source]?.let { return PhotoLoadState.Loaded(it) }
+            memoryCache.get(source)?.let { return PhotoLoadState.Loaded(it) }
         }
         val plain = downloadAndDecryptBytes(context, source, chatId, myUid, encKeys, MAX_DOWNLOAD_BYTES)
             ?: return PhotoLoadState.Failed("Unable to decrypt photo on this device.")
         val bmp = withContext(Dispatchers.IO) { MediaCompression.decodeBytesBounded(plain, 1800) }
             ?: return PhotoLoadState.Failed("Photo format could not be displayed.")
         val imgBmp = bmp.asImageBitmap()
-        if (memoryCache.size > 40) memoryCache.clear()
-        memoryCache[cacheKey] = imgBmp
+        memoryCache.put(cacheKey, imgBmp)
         return PhotoLoadState.Loaded(imgBmp)
     }
 

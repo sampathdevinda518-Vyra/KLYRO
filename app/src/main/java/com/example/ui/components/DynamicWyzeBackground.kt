@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.dp
 import com.example.model.VisualMode
 import com.example.ui.theme.CrimsonPrimary
@@ -136,28 +137,35 @@ fun DynamicWyzeBackground(
                         val bottomStrokeColor = CrimsonWaveDeep.copy(alpha = 0.50f)
                         val bottomFineColor = CrimsonWaveBright.copy(alpha = 0.28f)
 
+                        val topGlowBrush = Brush.radialGradient(
+                            colors = listOf(topGlowColor, Color.Transparent),
+                            center = Offset.Zero,
+                            radius = topRadius
+                        )
+                        val bottomGlowBrush = Brush.radialGradient(
+                            colors = listOf(bottomGlowColor, Color.Transparent),
+                            center = Offset.Zero,
+                            radius = bottomRadius
+                        )
+
                         onDrawBehind {
                             val sway = sin(phase) * h * 0.03f
                             val drift = cos(phase) * w * 0.05f
 
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(topGlowColor, Color.Transparent),
-                                    center = Offset(w * 0.16f + drift, h * 0.05f + sway),
-                                    radius = topRadius
-                                ),
-                                radius = topRadius,
-                                center = Offset(w * 0.16f + drift, h * 0.05f + sway)
-                            )
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(bottomGlowColor, Color.Transparent),
-                                    center = Offset(w * 0.88f - drift, h * 0.78f - sway),
-                                    radius = bottomRadius
-                                ),
-                                radius = bottomRadius,
-                                center = Offset(w * 0.88f - drift, h * 0.78f - sway)
-                            )
+                            translate(left = w * 0.16f + drift, top = h * 0.05f + sway) {
+                                drawCircle(
+                                    brush = topGlowBrush,
+                                    radius = topRadius,
+                                    center = Offset.Zero
+                                )
+                            }
+                            translate(left = w * 0.88f - drift, top = h * 0.78f - sway) {
+                                drawCircle(
+                                    brush = bottomGlowBrush,
+                                    radius = bottomRadius,
+                                    center = Offset.Zero
+                                )
+                            }
 
                             topWave.reset()
                             topWave.moveTo(-w * 0.1f, h * 0.05f + sway)

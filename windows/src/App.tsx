@@ -60,6 +60,7 @@ import {
 } from "./services/chatService";
 import { desktopBridge } from "./services/desktopBridge";
 import {
+  clearDecryptedMediaCaches,
   ensureDeviceIdentity,
   fetchAndDecryptMediaBytes,
   uint8ToBase64
@@ -170,10 +171,22 @@ export const App: React.FC = () => {
   const lastConvTimeRef = useRef<Record<string, number>>({});
   const lastGroupTimeRef = useRef<Record<string, number>>({});
   const messageCacheRef = useRef<Record<string, ChatMessage[]>>({});
+  const notificationsEnabledRef = useRef<boolean>(settings.notificationsEnabled);
 
   activeThreadRef.current = { kind: activeThreadKind, id: activeThreadId };
   callStateRef.current = callState;
   groupCallStateRef.current = groupCallState;
+  notificationsEnabledRef.current = settings.notificationsEnabled;
+
+  const storeCachedMessages = (key: string, list: ChatMessage[]) => {
+    const cache = messageCacheRef.current;
+    delete cache[key];
+    cache[key] = list;
+    const keys = Object.keys(cache);
+    if (keys.length > 16) {
+      delete cache[keys[0]];
+    }
+  };
 
   const selectDM = (convId: string) => {
     setActiveThreadKind("DM");
@@ -231,6 +244,7 @@ export const App: React.FC = () => {
         lastConvTimeRef.current = {};
         lastGroupTimeRef.current = {};
         messageCacheRef.current = {};
+        clearDecryptedMediaCaches();
       }
     });
   }, []);
@@ -404,7 +418,7 @@ export const App: React.FC = () => {
               activeThreadRef.current.kind === "DM" && activeThreadRef.current.id === c.id;
             if (windowHidden || !isOpenHere) {
               playMessageChime();
-              if (settings.notificationsEnabled) {
+              if (notificationsEnabledRef.current) {
                 const peer = peerOf(c, authUser.uid);
                 desktopBridge.showNotification({
                   conversationId: c.id,
@@ -419,7 +433,7 @@ export const App: React.FC = () => {
       },
       (msg) => showToast(msg)
     );
-  }, [authUser?.uid, profile?.userId, settings.notificationsEnabled]);
+  }, [authUser?.uid, profile?.userId]);
 
   // Groups listener + desktop notifications + KLYRO chime
   useEffect(() => {
@@ -452,7 +466,7 @@ export const App: React.FC = () => {
               activeThreadRef.current.kind === "GROUP" && activeThreadRef.current.id === g.id;
             if (windowHidden || !isOpenHere) {
               playMessageChime();
-              if (settings.notificationsEnabled) {
+              if (notificationsEnabledRef.current) {
                 desktopBridge.showNotification({
                   conversationId: g.id,
                   title: `${g.name} · ${g.lastMessageSenderName || "Member"}`,
@@ -466,7 +480,7 @@ export const App: React.FC = () => {
       },
       (msg) => showToast(msg)
     );
-  }, [authUser?.uid, profile?.userId, settings.notificationsEnabled]);
+  }, [authUser?.uid, profile?.userId]);
 
   // Friendships listener
   useEffect(() => {
@@ -495,10 +509,19 @@ export const App: React.FC = () => {
     const unsubs = peerUids.map((uid) =>
       observePresence(uid, (p) => {
         setPresenceMap((prev) => {
+          const existing = prev[uid];
           if (!p) {
+            if (!existing) return prev;
             const copy = { ...prev };
             delete copy[uid];
             return copy;
+          }
+          if (
+            existing &&
+            existing.online === p.online &&
+            timestampToMs(existing.lastSeen) === timestampToMs(p.lastSeen)
+          ) {
+            return prev;
           }
           return { ...prev, [uid]: p };
         });
@@ -529,7 +552,7 @@ export const App: React.FC = () => {
         activeThreadId,
         authUser.uid,
         (list) => {
-          messageCacheRef.current[cacheKey] = list;
+          storeCachedMessages(cacheKey, list);
           setMessages(list);
           desktopBridge.dismissNotification(activeThreadId).catch(() => {});
           markMessagesRead(activeThreadId, list).catch(() => {});
@@ -542,7 +565,7 @@ export const App: React.FC = () => {
     return observeGroupMessages(
       activeThreadId,
       (list) => {
-        messageCacheRef.current[cacheKey] = list;
+        storeCachedMessages(cacheKey, list);
         setMessages(list);
         desktopBridge.dismissNotification(activeThreadId).catch(() => {});
         markGroupMessagesRead(activeThreadId, list).catch(() => {});

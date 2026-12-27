@@ -9,7 +9,7 @@ interface AvatarProps {
   isOnline?: boolean;
 }
 
-export const Avatar: React.FC<AvatarProps> = ({
+export const Avatar: React.FC<AvatarProps> = React.memo(({
   initials,
   photoUrl,
   size = 44,
@@ -48,6 +48,8 @@ export const Avatar: React.FC<AvatarProps> = ({
           <img
             src={safePhoto}
             alt="Profile avatar"
+            loading="lazy"
+            decoding="async"
             style={{ width: "100%", height: "100%", objectFit: "cover" }}
           />
         ) : (
@@ -71,4 +73,4 @@ export const Avatar: React.FC<AvatarProps> = ({
       )}
     </div>
   );
-};
+});
