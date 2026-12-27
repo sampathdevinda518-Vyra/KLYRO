@@ -1,0 +1,132 @@
+name: KLYRO Windows Release
+
+on:
+  push:
+    tags:
+      - "windows-v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Windows version (e.g. 1.0.5)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      owner: ${{ steps.meta.outputs.owner }}
+      repo: ${{ steps.meta.outputs.repo }}
+    steps:
+      - name: Resolve Windows version, tag, and repo
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          FULL_REPO: ${{ github.repository }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            RAW_VERSION="$INPUT_VERSION"
+          else
+            RAW_VERSION="$REF_NAME"
+          fi
+
+          CLEAN_VERSION="${RAW_VERSION#windows-v}"
+          CLEAN_VERSION="${CLEAN_VERSION#windows-V}"
+          CLEAN_VERSION="${CLEAN_VERSION#windows-}"
+          CLEAN_VERSION="${CLEAN_VERSION#v}"
+          CLEAN_VERSION="${CLEAN_VERSION#V}"
+
+          if ! echo "$CLEAN_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid Windows version format: $CLEAN_VERSION (expected X.Y.Z)"
+            exit 1
+          fi
+
+          TAG="windows-v${CLEAN_VERSION}"
+          OWNER="${FULL_REPO%%/*}"
+          REPO="${FULL_REPO#*/}"
+          echo "version=$CLEAN_VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "owner=$OWNER" >> "$GITHUB_OUTPUT"
+          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "Resolved Windows tag=$TAG version=$CLEAN_VERSION"
+
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Inject GitHub update config and version
+        shell: bash
+        env:
+          FULL_REPO: ${{ github.repository }}
+          VER_NAME: ${{ needs.prepare.outputs.version }}
+        run: |
+          cd windows
+          printf '{\n  "githubRepo": "%s"\n}\n' "$FULL_REPO" > update-config.json
+          npm version "$VER_NAME" --no-git-tag-version --allow-same-version
+
+      - name: Install dependencies
+        working-directory: windows
+        shell: bash
+        run: npm ci || npm install
+
+      - name: Create Windows Firebase environment
+        working-directory: windows
+        shell: bash
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_DATABASE_ID: ${{ secrets.VITE_FIREBASE_DATABASE_ID }}
+        run: |
+          set -e
+          : "${VITE_FIREBASE_API_KEY:?Missing Firebase API Key}"
+          : "${VITE_FIREBASE_PROJECT_ID:?Missing Firebase Project ID}"
+          cat > .env <<EOF
+          VITE_FIREBASE_API_KEY=$VITE_FIREBASE_API_KEY
+          VITE_FIREBASE_AUTH_DOMAIN=$VITE_FIREBASE_AUTH_DOMAIN
+          VITE_FIREBASE_PROJECT_ID=$VITE_FIREBASE_PROJECT_ID
+          VITE_FIREBASE_STORAGE_BUCKET=$VITE_FIREBASE_STORAGE_BUCKET
+          VITE_FIREBASE_MESSAGING_SENDER_ID=$VITE_FIREBASE_MESSAGING_SENDER_ID
+          VITE_FIREBASE_APP_ID=$VITE_FIREBASE_APP_ID
+          VITE_FIREBASE_DATABASE_ID=$VITE_FIREBASE_DATABASE_ID
+          EOF
+
+      - name: Build Windows installer and updater metadata
+        working-directory: windows
+        shell: bash
+        env:
+          REPO_OWNER: ${{ needs.prepare.outputs.owner }}
+          REPO_NAME: ${{ needs.prepare.outputs.repo }}
+        run: |
+          ls -lh resources/icon.ico resources/icon.png
+          npm run build
+          npx electron-builder --win nsis --x64 --publish never -c.publish.provider=github -c.publish.owner="$REPO_OWNER" -c.publish.repo="$REPO_NAME"
+
+      - name: Publish Windows Release to GitHub
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: KLYRO Windows v${{ needs.prepare.outputs.version }}
+          generate_release_notes: true
+          fail_on_unmatched_files: false
+          files: |
+            windows/dist-electron-build/*.exe
+            windows/dist-electron-build/*.blockmap
+            windows/dist-electron-build/latest.yml

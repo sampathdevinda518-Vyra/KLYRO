@@ -91,7 +91,7 @@ object AppUpdateManager {
         return withContext(Dispatchers.IO) {
             var connection: HttpURLConnection? = null
             try {
-                val apiUrl = URL("https://api.github.com/repos/$repo/releases?per_page=15")
+                val apiUrl = URL("https://api.github.com/repos/$repo/releases?per_page=30")
                 connection = (apiUrl.openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10_000

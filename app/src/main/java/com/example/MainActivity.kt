@@ -44,7 +44,6 @@ import com.example.notifications.WyzeNotificationHelper
 import com.example.security.AppLockManager
 import com.example.ui.WyzeChatApp
 import com.example.ui.components.DynamicWyzeBackground
-import com.example.ui.components.KlyroSplashOverlay
 import com.example.ui.components.LocalVisualMode
 import com.example.ui.screens.AppLockScreen
 import com.example.ui.screens.AuthScreen
@@ -68,26 +67,20 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         setContent {
-            var showSplash by remember { mutableStateOf(true) }
             WyzeTheme {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    WyzeRoot(
-                        activity = this@MainActivity,
-                        pendingConversationId = pendingConversationId.value,
-                        pendingIsGroup = pendingIsGroup.value,
-                        pendingCallAction = pendingCallAction.value,
-                        onPendingConversationConsumed = {
-                            pendingConversationId.value = null
-                            pendingIsGroup.value = false
-                        },
-                        onPendingCallActionConsumed = {
-                            pendingCallAction.value = null
-                        }
-                    )
-                    if (showSplash) {
-                        KlyroSplashOverlay(onFinished = { showSplash = false })
+                WyzeRoot(
+                    activity = this,
+                    pendingConversationId = pendingConversationId.value,
+                    pendingIsGroup = pendingIsGroup.value,
+                    pendingCallAction = pendingCallAction.value,
+                    onPendingConversationConsumed = {
+                        pendingConversationId.value = null
+                        pendingIsGroup.value = false
+                    },
+                    onPendingCallActionConsumed = {
+                        pendingCallAction.value = null
                     }
-                }
+                )
             }
         }
     }

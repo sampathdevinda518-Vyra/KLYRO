@@ -97,7 +97,7 @@ async function resolveLatestWindowsFeedUrl(): Promise<string | null> {
   const configured = readConfiguredGithubRepo();
   if (!configured) return null;
   try {
-    const apiUrl = `https://api.github.com/repos/${configured.owner}/${configured.repo}/releases?per_page=15`;
+    const apiUrl = `https://api.github.com/repos/${configured.owner}/${configured.repo}/releases?per_page=30`;
     const res = await fetch(apiUrl, {
       headers: {
         Accept: "application/vnd.github+json",
@@ -138,23 +138,16 @@ async function resolveLatestWindowsFeedUrl(): Promise<string | null> {
 
 let autoUpdaterListenersBound = false;
 
-async function prepareWindowsAutoUpdaterFeed(): Promise<void> {
+async function prepareWindowsAutoUpdaterFeed(): Promise<boolean> {
   const feedUrl = await resolveLatestWindowsFeedUrl();
   if (feedUrl) {
     autoUpdater.setFeedURL({
       provider: "generic",
       url: feedUrl
     });
-    return;
+    return true;
   }
-  const configured = readConfiguredGithubRepo();
-  if (configured) {
-    autoUpdater.setFeedURL({
-      provider: "github",
-      owner: configured.owner,
-      repo: configured.repo
-    });
-  }
+  return false;
 }
 
 function configureAutoUpdater(): void {
@@ -472,7 +465,16 @@ function registerIpc(): void {
         currentVersion: app.getVersion(),
         message: "Checking for updates…"
       });
-      await prepareWindowsAutoUpdaterFeed();
+      const foundFeed = await prepareWindowsAutoUpdaterFeed();
+      if (!foundFeed) {
+        const upToDate: UpdateStatusPayload = {
+          status: "up-to-date",
+          currentVersion: app.getVersion(),
+          message: `You are on the latest Windows version (v${app.getVersion()}).`
+        };
+        emitUpdateStatus(upToDate);
+        return upToDate;
+      }
       await autoUpdater.checkForUpdates();
       return latestUpdateState;
     } catch (err) {
@@ -687,7 +689,10 @@ app.whenReady().then(() => {
   if (app.isPackaged) {
     configureAutoUpdater();
     prepareWindowsAutoUpdaterFeed()
-      .then(() => autoUpdater.checkForUpdates())
+      .then((found) => {
+        if (found) return autoUpdater.checkForUpdates();
+        return undefined;
+      })
       .catch(() => {
         // Safe no-op when offline or repo not yet published
       });
