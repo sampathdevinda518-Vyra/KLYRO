@@ -2142,11 +2142,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               <span>{formatTime(msg.createdAt)}</span>
                               {isMine &&
                                 (readByPeer ? (
-                                  <MatDoneAll size={14} color="#38BDF8" />
+                                  <MatDoneAll size={15} color="#38BDF8" title="Seen" />
                                 ) : peerOnlineForTicks ? (
-                                  <MatDoneAll size={14} color="rgba(255,255,255,0.70)" />
+                                  <MatDoneAll size={15} color="rgba(255,255,255,0.92)" title="Delivered" />
                                 ) : (
-                                  <MatCheck size={14} color="rgba(255,255,255,0.70)" />
+                                  <MatCheck size={14} color="rgba(255,255,255,0.68)" title="Sent" />
                                 ))}
                             </div>
                           </div>
@@ -2218,11 +2218,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                         <span>{formatTime(msg.createdAt)}</span>
                                         {isMine &&
                                           (readByPeer ? (
-                                            <MatDoneAll size={13} color="#38BDF8" />
+                                            <MatDoneAll size={15} color="#38BDF8" title="Seen" />
                                           ) : peerOnlineForTicks ? (
-                                            <MatDoneAll size={13} color="rgba(255,255,255,0.88)" />
+                                            <MatDoneAll size={15} color="rgba(255,255,255,0.92)" title="Delivered" />
                                           ) : (
-                                            <MatCheck size={13} color="rgba(255,255,255,0.88)" />
+                                            <MatCheck size={13} color="rgba(255,255,255,0.72)" title="Sent" />
                                           ))}
                                       </span>
                                     </div>
@@ -2296,11 +2296,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                     {!isDeleted &&
                                       isMine &&
                                       (readByPeer ? (
-                                        <MatDoneAll size={14} color="#38BDF8" />
+                                        <MatDoneAll size={15} color="#38BDF8" title="Seen" />
                                       ) : peerOnlineForTicks ? (
-                                        <MatDoneAll size={14} color="rgba(255,255,255,0.72)" />
+                                        <MatDoneAll size={15} color="rgba(255,255,255,0.92)" title="Delivered" />
                                       ) : (
-                                        <MatCheck size={14} color="rgba(255,255,255,0.72)" />
+                                        <MatCheck size={14} color="rgba(255,255,255,0.68)" title="Sent" />
                                       ))}
                                   </span>
                                 )}

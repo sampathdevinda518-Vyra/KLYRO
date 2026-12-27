@@ -1,18 +1,11 @@
 package com.example.notifications
 
-import android.app.AlarmManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.os.SystemClock
 import android.util.Log
-import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.call.VoiceCallDoc
 import com.example.model.Conversation
@@ -28,109 +21,42 @@ import com.google.firebase.firestore.ListenerRegistration
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Persistent foreground sync service keeping real-time message, 1-on-1 voice call,
- * and group voice call listeners alive even when KLYRO is swiped closed or backgrounded.
+ * Silent real-time listener manager for incoming messages, 1-on-1 voice calls,
+ * and group voice calls. Never shows any persistent "Active" foreground notification;
+ * notifications appear strictly when an actual call or message arrives.
  */
 class WyzeBackgroundService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
-
-    override fun onCreate() {
-        super.onCreate()
-        promoteToForeground()
-    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         WyzeNotificationHelper.ensureChannelsAndCleanLegacy(this)
         when (intent?.action) {
             ACTION_STOP -> {
                 stopListeners()
-                runCatching {
-                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                }
                 stopSelf()
                 return START_NOT_STICKY
             }
 
             ACTION_DECLINE_CALL -> {
-                promoteToForeground()
                 val callId = intent.getStringExtra(WyzeNotificationHelper.EXTRA_CALL_ID).orEmpty()
                 WyzeNotificationHelper.cancelCallNotification(this)
                 if (callId.isNotBlank()) {
                     declineCallInFirestore(this, callId)
                 }
-                val uid = Firebase.auth.currentUser?.uid
-                if (!uid.isNullOrBlank()) {
-                    ensureListeners(applicationContext, uid)
-                    return START_STICKY
-                }
-                stopSelf()
                 return START_NOT_STICKY
             }
         }
-
-        promoteToForeground()
-        val uid = Firebase.auth.currentUser?.uid
-        if (uid.isNullOrBlank()) {
-            stopListeners()
-            runCatching {
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            }
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        if (activeUid != uid) {
-            stopListeners()
-            activeUid = uid
-        }
-        ensureListeners(applicationContext, uid)
-        return START_STICKY
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        super.onTaskRemoved(rootIntent)
-        if (Firebase.auth.currentUser != null) {
-            scheduleRestart(applicationContext)
-        }
-    }
-
-    override fun onDestroy() {
-        if (Firebase.auth.currentUser != null && !explicitlyStopped) {
-            scheduleRestart(applicationContext)
-        }
-        super.onDestroy()
-    }
-
-    private fun promoteToForeground() {
-        runCatching {
-            val notification = WyzeNotificationHelper.buildSilentSyncNotification(this)
-            val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            } else {
-                0
-            }
-            ServiceCompat.startForeground(
-                this,
-                WyzeNotificationHelper.FOREGROUND_SYNC_NOTIFICATION_ID,
-                notification,
-                serviceType
-            )
-        }.onFailure { e ->
-            Log.w(TAG, "Could not promote to foreground: ${e.message}")
-        }
+        start(this)
+        return START_NOT_STICKY
     }
 
     companion object {
         private const val TAG = "WyzeRealtimeAlerts"
         private const val STALE_CALL_MS = 120_000L
-        private const val RESTART_REQUEST_CODE = 7102
         const val ACTION_START = "com.example.wyze.ACTION_START_SYNC"
         const val ACTION_STOP = "com.example.wyze.ACTION_STOP_SYNC"
         const val ACTION_DECLINE_CALL = "com.example.wyze.ACTION_DECLINE_CALL"
-        const val ACTION_RESTART_SYNC = "com.example.wyze.ACTION_RESTART_SYNC"
-
-        @Volatile
-        private var explicitlyStopped = false
 
         private var dmListener: ListenerRegistration? = null
         private var groupListener: ListenerRegistration? = null
@@ -149,81 +75,20 @@ class WyzeBackgroundService : Service() {
             WyzeNotificationHelper.ensureChannelsAndCleanLegacy(appContext)
             val uid = Firebase.auth.currentUser?.uid
             if (uid.isNullOrBlank()) {
-                explicitlyStopped = true
                 stopListeners()
                 return
             }
-            explicitlyStopped = false
             if (activeUid != uid) {
                 stopListeners()
                 activeUid = uid
             }
             ensureListeners(appContext, uid)
-            runCatching {
-                val svcIntent = Intent(appContext, WyzeBackgroundService::class.java).apply {
-                    action = ACTION_START
-                }
-                ContextCompat.startForegroundService(appContext, svcIntent)
-            }.onFailure { e ->
-                // Android 12+ may restrict starting FGS from certain background contexts;
-                // direct listeners remain attached whenever the process is alive.
-                Log.w(TAG, "startForegroundService fallback: ${e.message}")
-            }
         }
 
         fun stop(context: Context) {
-            val appContext = context.applicationContext
-            explicitlyStopped = true
-            WyzeNotificationHelper.ensureChannelsAndCleanLegacy(appContext)
-            cancelScheduledRestart(appContext)
+            WyzeNotificationHelper.ensureChannelsAndCleanLegacy(context.applicationContext)
             stopListeners()
-            runCatching {
-                val stopIntent = Intent(appContext, WyzeBackgroundService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                appContext.startService(stopIntent)
-            }.onFailure {
-                runCatching { appContext.stopService(Intent(appContext, WyzeBackgroundService::class.java)) }
-            }
-        }
-
-        private fun scheduleRestart(context: Context) {
-            runCatching {
-                val restartIntent = Intent(context, BootCompletedReceiver::class.java).apply {
-                    action = ACTION_RESTART_SYNC
-                }
-                val pi = PendingIntent.getBroadcast(
-                    context,
-                    RESTART_REQUEST_CODE,
-                    restartIntent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-                am.set(
-                    AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    SystemClock.elapsedRealtime() + 1_500L,
-                    pi
-                )
-            }.onFailure { e ->
-                Log.w(TAG, "Failed to schedule service restart: ${e.message}")
-            }
-        }
-
-        private fun cancelScheduledRestart(context: Context) {
-            runCatching {
-                val restartIntent = Intent(context, BootCompletedReceiver::class.java).apply {
-                    action = ACTION_RESTART_SYNC
-                }
-                val pi = PendingIntent.getBroadcast(
-                    context,
-                    RESTART_REQUEST_CODE,
-                    restartIntent,
-                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
-                ) ?: return
-                val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-                am.cancel(pi)
-                pi.cancel()
-            }
+            runCatching { context.stopService(Intent(context, WyzeBackgroundService::class.java)) }
         }
 
         private fun declineCallInFirestore(context: Context, callId: String) {

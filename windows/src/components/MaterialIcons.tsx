@@ -5,6 +5,7 @@ interface IconProps {
   color?: string;
   className?: string;
   style?: React.CSSProperties;
+  title?: string;
 }
 
 const BaseIcon: React.FC<IconProps & { children: React.ReactNode; viewBox?: string }> = ({
@@ -12,6 +13,7 @@ const BaseIcon: React.FC<IconProps & { children: React.ReactNode; viewBox?: stri
   color = "currentColor",
   className,
   style,
+  title,
   viewBox = "0 0 24 24",
   children
 }) => (
@@ -22,8 +24,9 @@ const BaseIcon: React.FC<IconProps & { children: React.ReactNode; viewBox?: stri
     fill={color}
     className={className}
     style={{ display: "inline-block", flexShrink: 0, ...style }}
-    aria-hidden="true"
+    aria-hidden={title ? undefined : true}
   >
+    {title ? <title>{title}</title> : null}
     {children}
   </svg>
 );

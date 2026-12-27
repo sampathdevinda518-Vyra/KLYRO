@@ -436,11 +436,16 @@ export function observePresence(
         return;
       }
       const d = snap.data();
+      const onlineFlag = Boolean(d.isOnline ?? d.online ?? false);
+      const seenTs =
+        (snap.get("lastSeen", { serverTimestamps: "estimate" }) as Timestamp | null) ??
+        d.lastSeen ??
+        null;
       onData({
         docId: snap.id,
         userId: String(d.userId || peerUid),
-        isOnline: Boolean(d.isOnline),
-        lastSeen: d.lastSeen ?? null
+        isOnline: onlineFlag,
+        lastSeen: seenTs
       });
     },
     () => onData(null)

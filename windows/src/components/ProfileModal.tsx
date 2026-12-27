@@ -1,6 +1,5 @@
 import React, { useState } from "react";
 import {
-  MatAlternateEmail,
   MatChatBubble,
   MatClose,
   MatContentCopy,
@@ -150,48 +149,27 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           {presenceLabel}
         </div>
 
-        <div
-          style={{
-            width: "100%",
-            display: "flex",
-            flexDirection: "column",
-            gap: 8,
-            padding: "12px 14px",
-            borderRadius: 14,
-            background: "rgba(255,255,255,0.03)",
-            border: "1px solid var(--border)",
-            color: "#A1A1AA",
-            fontSize: 12.5
-          }}
-        >
-          {profile.isMe && profile.email && (
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 7, wordBreak: "break-all" }}>
-              <MatEmail size={14} color="#FCA5A5" style={{ flexShrink: 0 }} />
-              <span style={{ color: "#F4F4F5" }}>{profile.email}</span>
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={copyUsername}
+        {profile.isMe && profile.email && (
+          <div
             style={{
+              width: "100%",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
               gap: 7,
-              width: "100%",
-              background: "transparent",
-              border: "none",
-              color: "#F4F4F5",
-              fontSize: 13,
-              cursor: "pointer",
-              padding: "4px 0"
+              padding: "12px 14px",
+              borderRadius: 14,
+              background: "rgba(255,255,255,0.03)",
+              border: "1px solid var(--border)",
+              color: "#A1A1AA",
+              fontSize: 12.5,
+              wordBreak: "break-all"
             }}
           >
-            <MatAlternateEmail size={14} color="#FCA5A5" />
-            <span>@{profile.username}</span>
-            <MatContentCopy size={13} color="#A1A1AA" />
-          </button>
-        </div>
+            <MatEmail size={14} color="#FCA5A5" style={{ flexShrink: 0 }} />
+            <span style={{ color: "#F4F4F5" }}>{profile.email}</span>
+          </div>
+        )}
 
         {profile.isMe && onOpenFriends && (
           <button

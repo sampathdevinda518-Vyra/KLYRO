@@ -464,9 +464,17 @@ fun WyzeMessageBubble(
                                                     val showDoubleTick = isReadByPeer || isPeerOnline
                                                     Icon(
                                                         imageVector = if (showDoubleTick) Icons.Rounded.DoneAll else Icons.Rounded.Done,
-                                                        contentDescription = null,
-                                                        tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.85f),
-                                                        modifier = Modifier.size(13.dp)
+                                                        contentDescription = when {
+                                                            isReadByPeer -> "Seen"
+                                                            isPeerOnline -> "Delivered"
+                                                            else -> "Sent"
+                                                        },
+                                                        tint = when {
+                                                            isReadByPeer -> SEEN_TICK_COLOR
+                                                            isPeerOnline -> Color.White.copy(alpha = 0.92f)
+                                                            else -> Color.White.copy(alpha = 0.68f)
+                                                        },
+                                                        modifier = Modifier.size(if (showDoubleTick) 15.dp else 13.dp)
                                                     )
                                                 }
                                             }
@@ -654,8 +662,12 @@ fun WyzeMessageBubble(
                                         isPeerOnline -> "Delivered"
                                         else -> "Sent"
                                     },
-                                    tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.72f),
-                                    modifier = Modifier.size(14.dp)
+                                    tint = when {
+                                        isReadByPeer -> SEEN_TICK_COLOR
+                                        isPeerOnline -> Color.White.copy(alpha = 0.92f)
+                                        else -> Color.White.copy(alpha = 0.68f)
+                                    },
+                                    modifier = Modifier.size(if (showDoubleTick) 15.5.dp else 14.dp)
                                 )
                             }
                         }

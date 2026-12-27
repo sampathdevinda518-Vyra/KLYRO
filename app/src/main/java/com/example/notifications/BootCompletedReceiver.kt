@@ -15,8 +15,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         val shouldStart = action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-            action == "android.intent.action.QUICKBOOT_POWERON" ||
-            action == WyzeBackgroundService.ACTION_RESTART_SYNC
+            action == "android.intent.action.QUICKBOOT_POWERON"
         if (!shouldStart) return
         runCatching {
             if (Firebase.auth.currentUser != null) {
