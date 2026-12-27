@@ -127,7 +127,7 @@ import com.example.ui.theme.TextTertiary
 import kotlin.math.roundToInt
 
 private val QUICK_REACTIONS = listOf("❤️", "👍", "😂", "😮", "😢", "🔥")
-private val SEEN_TICK_COLOR = Color(0xFFFFFFFF)
+private val SEEN_TICK_COLOR = Color(0xFF38BDF8)
 private val BUBBLE_OUT_START = Color(0xFFF20F16)
 private val BUBBLE_OUT_END = Color(0xFF9E0B10)
 private val BUBBLE_IN_BG = Color(0xFF141416)
@@ -166,7 +166,8 @@ fun WyzeMessageBubble(
     onAvatarClick: (() -> Unit)? = null,
     onOpenEncryptedLightbox: ((String, String, Map<String, Map<String, String>>) -> Unit)? = null,
     onOpenEncryptedVideo: ((ChatMessage) -> Unit)? = null,
-    onOpenFile: ((ChatMessage) -> Unit)? = null
+    onOpenFile: ((ChatMessage) -> Unit)? = null,
+    isPeerOnline: Boolean = false
 ) {
     val visualMode = LocalVisualMode.current
     var dragOffsetX by remember(message.id) { mutableFloatStateOf(0f) }
@@ -294,7 +295,7 @@ fun WyzeMessageBubble(
                                                 .border(1.dp, Color.White.copy(alpha = 0.06f), bubbleShape)
                                         }
                                     )
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .padding(start = 14.dp, end = 12.dp, top = 9.dp, bottom = 7.dp)
                             }
                         )
                         .combinedClickable(
@@ -539,11 +540,13 @@ fun WyzeMessageBubble(
                         }
                     }
 
-                    // Meta row: edited + timestamp + seen ticks
+                    // Meta row: lock + edited + timestamp + 3-state delivery/seen ticks
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.End,
-                        modifier = Modifier.align(Alignment.End)
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .padding(top = 2.dp, end = 2.dp)
                     ) {
                         if (message.isEncrypted && !message.isDeleted) {
                             Icon(
@@ -567,10 +570,15 @@ fun WyzeMessageBubble(
                         )
                         if (isMine && !message.isDeleted) {
                             Spacer(Modifier.size(4.dp))
+                            val showDoubleTick = isReadByPeer || isPeerOnline
                             Icon(
-                                imageVector = if (isReadByPeer) Icons.Rounded.DoneAll else Icons.Rounded.Done,
-                                contentDescription = if (isReadByPeer) "Seen" else "Sent",
-                                tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.78f),
+                                imageVector = if (showDoubleTick) Icons.Rounded.DoneAll else Icons.Rounded.Done,
+                                contentDescription = when {
+                                    isReadByPeer -> "Seen"
+                                    isPeerOnline -> "Delivered"
+                                    else -> "Sent"
+                                },
+                                tint = if (isReadByPeer) SEEN_TICK_COLOR else Color.White.copy(alpha = 0.72f),
                                 modifier = Modifier.size(14.dp)
                             )
                         }

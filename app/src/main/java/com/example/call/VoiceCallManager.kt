@@ -146,7 +146,13 @@ class VoiceCallManager(
         incomingListListener = db.collection("calls")
             .whereArrayContains("participantUids", myUid)
             .addSnapshotListener { snap, error ->
-                if (error != null || snap == null) return@addSnapshotListener
+                if (error != null) {
+                    if (error.code == com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        onToast("Call listener permission denied. Please update app or retry.")
+                    }
+                    return@addSnapshotListener
+                }
+                if (snap == null) return@addSnapshotListener
                 val now = System.currentTimeMillis()
                 var freshestIncoming: VoiceCallDoc? = null
                 for (doc in snap.documents) {

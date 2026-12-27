@@ -288,8 +288,10 @@ export class DesktopVoiceCallController {
           this.watchCallDoc(docData.id, myUid, false);
         }
       },
-      () => {
-        // Ignore transient offline listener errors
+      (err) => {
+        if ((err as { code?: string })?.code === "permission-denied") {
+          this.onError?.("Call listener permission denied. Check Firestore rules or retry.");
+        }
       }
     );
   }

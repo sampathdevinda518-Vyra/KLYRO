@@ -175,8 +175,18 @@ fun ChatDetailPane(
         }
     }
 
+    val unreadPeerCount = remember(allMessages, me.userId) {
+        allMessages.count { it.senderId != me.userId && me.userId !in it.readBy }
+    }
+
+    LaunchedEffect(unreadPeerCount, conversation.id) {
+        if (unreadPeerCount > 0 && (isNearBottom || prevLastId == null)) {
+            onMarkRead(allMessages)
+        }
+    }
+
     LaunchedEffect(isNearBottom) {
-        if (isNearBottom && unseenBelowCount > 0) {
+        if (isNearBottom && (unseenBelowCount > 0 || unreadPeerCount > 0)) {
             unseenBelowCount = 0
             onMarkRead(allMessages)
         }
@@ -422,7 +432,8 @@ fun ChatDetailPane(
                                     },
                                     onOpenEncryptedLightbox = onOpenEncryptedLightbox,
                                     onOpenEncryptedVideo = onOpenEncryptedVideo,
-                                    onOpenFile = onOpenFile
+                                    onOpenFile = onOpenFile,
+                                    isPeerOnline = isPeerOnline
                                 )
                             }
                         }

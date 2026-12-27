@@ -263,6 +263,11 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   const activePeer = activeConv ? peerOf(activeConv, profile.userId) : null;
   const activePresence = activePeer ? presenceMap[activePeer.uid] : undefined;
   const activeOnline = isEffectivelyOnline(activePresence, nowMs);
+  const peerOnlineForTicks = activeGroup
+    ? activeGroup.memberUids.some(
+        (u) => u !== profile.userId && isEffectivelyOnline(presenceMap[u], nowMs)
+      )
+    : activeOnline;
   const activeTypingText = activeConv
     ? isPeerTyping(activeConv, profile.userId, nowMs)
       ? "typing…"
@@ -1969,8 +1974,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                               {isMine &&
                                 (readByPeer ? (
                                   <MatDoneAll size={14} color="#38BDF8" />
+                                ) : peerOnlineForTicks ? (
+                                  <MatDoneAll size={14} color="rgba(255,255,255,0.70)" />
                                 ) : (
-                                  <MatCheck size={14} color="rgba(255,255,255,0.65)" />
+                                  <MatCheck size={14} color="rgba(255,255,255,0.70)" />
                                 ))}
                             </div>
                           </div>
@@ -2083,6 +2090,8 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                                 isMine &&
                                 (readByPeer ? (
                                   <MatDoneAll size={14} color="#38BDF8" />
+                                ) : peerOnlineForTicks ? (
+                                  <MatDoneAll size={14} color="rgba(255,255,255,0.72)" />
                                 ) : (
                                   <MatCheck size={14} color="rgba(255,255,255,0.72)" />
                                 ))}

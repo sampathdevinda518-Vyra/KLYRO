@@ -471,10 +471,12 @@ select {
 }
 
 .msg-bubble {
+  display: flex;
+  flex-direction: column;
   max-width: min(68%, 480px);
-  min-width: 0;
+  min-width: 92px;
   box-sizing: border-box;
-  padding: 11px 18px;
+  padding: 9px 13px 7px 14px;
   border-radius: 26px;
   font-size: 14.5px;
   line-height: 1.42;
@@ -483,6 +485,7 @@ select {
   word-break: break-word;
   white-space: pre-wrap;
   position: relative;
+  contain: layout style;
 }
 .msg-bubble > span:not(.msg-meta) {
   min-width: 0;
@@ -492,18 +495,19 @@ select {
 }
 .msg-bubble.inline-text {
   display: inline-flex;
+  flex-direction: row;
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 10px;
-  row-gap: 4px;
-  max-width: 100%;
+  row-gap: 3px;
+  max-width: min(68%, 480px);
 }
 .msg-bubble.mine {
   background: linear-gradient(135deg, #f20f16 0%, #9e0b10 100%);
   border: none;
   border-radius: 26px 4px 26px 26px;
   color: #ffffff;
-  box-shadow: 0 4px 16px rgba(242, 15, 22, 0.22);
+  box-shadow: 0 3px 12px rgba(242, 15, 22, 0.20);
 }
 .msg-bubble.peer {
   background: #141416;
@@ -516,9 +520,13 @@ select {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
+  align-self: flex-end;
   gap: 4px;
   margin-top: 4px;
+  margin-left: auto;
+  padding-right: 2px;
   font-size: 10.5px;
+  line-height: 1.15;
   color: rgba(255, 255, 255, 0.72);
   white-space: nowrap;
   flex-shrink: 0;
@@ -526,7 +534,7 @@ select {
 .msg-bubble.inline-text .msg-meta {
   margin-top: 0;
   margin-left: auto;
-  line-height: 1.2;
+  line-height: 1.15;
   padding-bottom: 1px;
 }
 .msg-bubble.peer .msg-meta {
@@ -553,8 +561,7 @@ select {
   gap: 10px;
   padding: 12px 20px 16px;
   border-top: 1px solid rgba(255, 255, 255, 0.04);
-  background: rgba(0, 0, 0, 0.88);
-  backdrop-filter: blur(var(--glass-blur));
+  background: rgba(8, 8, 10, 0.96);
 }
 
 .composer-pill {

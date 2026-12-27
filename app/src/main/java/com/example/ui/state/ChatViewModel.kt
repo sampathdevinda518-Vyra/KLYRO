@@ -136,11 +136,14 @@ class ChatViewModel(
     val callLogs: StateFlow<List<CallLogEntry>> = callLogRepository.observeCallLogs()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val peerPresenceMap: StateFlow<Map<String, UserPresence>> = combine(conversationsState, friendships) { state, frs ->
+    val peerPresenceMap: StateFlow<Map<String, UserPresence>> = combine(conversationsState, groupsState, friendships) { state, grpState, frs ->
         val myUid = Firebase.auth.currentUser?.uid ?: return@combine emptyList()
         val fromConvs = (state as? UiState.Success)?.data?.map { it.peerUid(myUid) }.orEmpty()
+        val fromGroups = (grpState as? UiState.Success)?.data?.flatMap { g ->
+            g.memberUids.filter { it != myUid }
+        }.orEmpty()
         val fromFriends = frs.filter { it.isAccepted }.map { it.peerUid(myUid) }
-        (fromConvs + fromFriends).filter { it.isNotBlank() }.distinct().sorted().take(25)
+        (fromConvs + fromFriends + fromGroups).filter { it.isNotBlank() }.distinct().sorted().take(35)
     }
         .distinctUntilChanged()
         .flatMapLatest { peerUids ->
@@ -307,18 +310,18 @@ class ChatViewModel(
     val isPublishingStory: StateFlow<Boolean> = _isPublishingStory.asStateFlow()
 
     // Strictly mutual friends + self (enforced both in client query AND firestore.rules)
-    val storyGroups: StateFlow<List<StoryGroup>> = friendships
-        .map { list ->
+    val storyGroups: StateFlow<List<StoryGroup>> = combine(friendships, conversationsState) { list, convState ->
             val myUid = Firebase.auth.currentUser?.uid.orEmpty()
-            list.filter { it.isAccepted }
-                .map { it.peerUid(myUid) }
-                .filter { it.isNotBlank() }
+            val fromFriends = list.filter { it.isAccepted }.map { it.peerUid(myUid) }
+            val fromConvs = (convState as? UiState.Success)?.data?.map { it.peerUid(myUid) }.orEmpty()
+            (fromFriends + fromConvs)
+                .filter { it.isNotBlank() && it != myUid }
                 .distinct()
                 .sorted()
         }
         .distinctUntilChanged()
-        .flatMapLatest { mutualIds ->
-            repository.observeStoriesForAuthors(mutualIds)
+        .flatMapLatest { peerIds ->
+            repository.observeStoriesForAuthors(peerIds)
         }
         .map { stories ->
             val myUid = Firebase.auth.currentUser?.uid.orEmpty()

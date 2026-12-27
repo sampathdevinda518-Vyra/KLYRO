@@ -534,21 +534,21 @@ export async function startOrOpenConversation(me: UserProfile, peer: DirectoryEn
       participantUids: [userA, userB],
       userA,
       userB,
-      displayNameA: meIsA ? me.displayName : peer.displayName,
-      displayNameB: meIsA ? peer.displayName : me.displayName,
+      displayNameA: (meIsA ? me.displayName : peer.displayName).slice(0, 60),
+      displayNameB: (meIsA ? peer.displayName : me.displayName).slice(0, 60),
       usernameA: meIsA ? me.username : peer.username,
       usernameB: meIsA ? peer.username : me.username,
-      initialsA: meIsA ? me.avatarInitials : peer.avatarInitials,
-      initialsB: meIsA ? peer.avatarInitials : me.avatarInitials,
-      lastMessagePreview: `Say hello to @${peer.username}`,
+      initialsA: (meIsA ? me.avatarInitials : peer.avatarInitials).slice(0, 4),
+      initialsB: (meIsA ? peer.avatarInitials : me.avatarInitials).slice(0, 4),
+      lastMessagePreview: `Say hello to @${peer.username}`.slice(0, 160),
       lastMessageType: "NONE",
       lastMessageSenderId: uid,
       lastMessageAt: serverTimestamp(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
-    if (pA) payload.photoUrlA = pA;
-    if (pB) payload.photoUrlB = pB;
+    if (pA && pA.length <= 200_000) payload.photoUrlA = pA;
+    if (pB && pB.length <= 200_000) payload.photoUrlB = pB;
     await setDoc(convRef, payload);
   }
   return convId;
@@ -625,14 +625,14 @@ async function sendMessageInternal(
     lastMessageSenderId: uid,
     lastMessageAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-    [meIsA ? "displayNameA" : "displayNameB"]: me.displayName,
+    [meIsA ? "displayNameA" : "displayNameB"]: me.displayName.slice(0, 60),
     [meIsA ? "usernameA" : "usernameB"]: me.username,
-    [meIsA ? "initialsA" : "initialsB"]: me.avatarInitials,
+    [meIsA ? "initialsA" : "initialsB"]: me.avatarInitials.slice(0, 4),
     [`unreadCounts.${peerUid}`]: increment(1),
     [`unreadCounts.${uid}`]: 0,
     [`typingAt.${uid}`]: deleteField()
   };
-  if (me.photoUrl) {
+  if (me.photoUrl && me.photoUrl.length <= 200_000) {
     convUpdate[meIsA ? "photoUrlA" : "photoUrlB"] = me.photoUrl;
   }
 
@@ -1453,22 +1453,54 @@ export async function removeFriendship(pairId: string): Promise<void> {
 
 export function observeActiveStories(
   myUid: string,
-  mutualFriendUids: string[],
+  connectedPeerUids: string[],
   onData: (groups: StoryGroup[]) => void,
   onError: (message: string) => void
 ): Unsubscribe {
-  const allowedAuthors = Array.from(new Set([myUid, ...mutualFriendUids.filter(Boolean)])).slice(0, 30);
+  const allowedAuthors = Array.from(new Set([myUid, ...connectedPeerUids.filter(Boolean)])).slice(0, 25);
   if (allowedAuthors.length === 0) {
     onData([]);
     return () => {};
   }
-  const q = query(collection(requireDb(), "stories"), where("authorId", "in", allowedAuthors));
-  return onSnapshot(
-    q,
-    (snap) => {
-      const nowMs = Date.now();
-      const stories: Story[] = snap.docs
-        .map((docSnap) => {
+  const firestore = requireDb();
+  const byAuthor = new Map<string, Story[]>();
+
+  const emitCombined = () => {
+    const nowMs = Date.now();
+    const groups: StoryGroup[] = [];
+    for (const [authorId, rawItems] of byAuthor.entries()) {
+      const items = rawItems
+        .filter((s) => s.authorId && (!s.expiresAt || timestampToMs(s.expiresAt) > nowMs))
+        .sort((a, b) => timestampToMs(a.createdAt) - timestampToMs(b.createdAt));
+      if (items.length === 0) continue;
+      const latest = items[items.length - 1];
+      groups.push({
+        authorId,
+        authorUsername: latest.authorUsername,
+        authorDisplayName: latest.authorDisplayName,
+        authorInitials: latest.authorInitials,
+        authorPhotoUrl: latest.authorPhotoUrl,
+        stories: items,
+        hasUnviewed: authorId !== myUid && items.some((s) => !s.viewerUids.includes(myUid))
+      });
+    }
+    groups.sort((a, b) => {
+      if (a.authorId === myUid && b.authorId !== myUid) return -1;
+      if (b.authorId === myUid && a.authorId !== myUid) return 1;
+      if (a.hasUnviewed !== b.hasUnviewed) return a.hasUnviewed ? -1 : 1;
+      const aLast = timestampToMs(a.stories[a.stories.length - 1]?.createdAt);
+      const bLast = timestampToMs(b.stories[b.stories.length - 1]?.createdAt);
+      return bLast - aLast;
+    });
+    onData(groups);
+  };
+
+  const unsubs = allowedAuthors.map((authorId) => {
+    const q = query(collection(firestore, "stories"), where("authorId", "==", authorId));
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list: Story[] = snap.docs.map((docSnap) => {
           const d = docSnap.data();
           return {
             id: docSnap.id,
@@ -1490,42 +1522,21 @@ export function observeActiveStories(
             createdAt: d.createdAt ?? null,
             expiresAt: d.expiresAt ?? null
           };
-        })
-        .filter((s) => s.authorId && (!s.expiresAt || timestampToMs(s.expiresAt) > nowMs));
-
-      const grouped = new Map<string, Story[]>();
-      for (const s of stories) {
-        const list = grouped.get(s.authorId) ?? [];
-        list.push(s);
-        grouped.set(s.authorId, list);
+        });
+        byAuthor.set(authorId, list);
+        emitCombined();
+      },
+      (err) => {
+        byAuthor.delete(authorId);
+        emitCombined();
+        if (authorId === myUid) {
+          onError(friendlyFirestoreMessage(err, "stories"));
+        }
       }
+    );
+  });
 
-      const groups: StoryGroup[] = Array.from(grouped.entries()).map(([authorId, items]) => {
-        items.sort((a, b) => timestampToMs(a.createdAt) - timestampToMs(b.createdAt));
-        const latest = items[items.length - 1];
-        return {
-          authorId,
-          authorUsername: latest.authorUsername,
-          authorDisplayName: latest.authorDisplayName,
-          authorInitials: latest.authorInitials,
-          authorPhotoUrl: latest.authorPhotoUrl,
-          stories: items,
-          hasUnviewed: authorId !== myUid && items.some((s) => !s.viewerUids.includes(myUid))
-        };
-      });
-
-      groups.sort((a, b) => {
-        if (a.authorId === myUid && b.authorId !== myUid) return -1;
-        if (b.authorId === myUid && a.authorId !== myUid) return 1;
-        if (a.hasUnviewed !== b.hasUnviewed) return a.hasUnviewed ? -1 : 1;
-        const aLast = timestampToMs(a.stories[a.stories.length - 1]?.createdAt);
-        const bLast = timestampToMs(b.stories[b.stories.length - 1]?.createdAt);
-        return bLast - aLast;
-      });
-      onData(groups);
-    },
-    (err) => onError(friendlyFirestoreMessage(err, "stories"))
-  );
+  return () => unsubs.forEach((u) => u());
 }
 
 export async function createStory(

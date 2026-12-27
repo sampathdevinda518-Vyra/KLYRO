@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.media.VoicePlaybackState
+import com.example.model.ChatHelpers
 import com.example.model.ChatMessage
 import com.example.model.DirectoryEntry
 import com.example.model.GroupChat
@@ -120,7 +121,8 @@ fun GroupChatPane(
     onSendFile: (Uri, ReplyTarget?) -> Unit = { _, _ -> },
     onOpenEncryptedLightbox: ((String, String, Map<String, Map<String, String>>) -> Unit)? = null,
     onOpenEncryptedVideo: ((ChatMessage) -> Unit)? = null,
-    onOpenFile: ((ChatMessage) -> Unit)? = null
+    onOpenFile: ((ChatMessage) -> Unit)? = null,
+    peerPresenceMap: Map<String, com.example.model.UserPresence> = emptyMap()
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -172,6 +174,20 @@ fun GroupChatPane(
             onMarkRead(allMessages)
         } else {
             unseenBelowCount += 1
+        }
+    }
+
+    val unreadOthersCount = remember(allMessages, me.userId) {
+        allMessages.count { it.senderId != me.userId && me.userId !in it.readBy }
+    }
+    LaunchedEffect(unreadOthersCount, group.id) {
+        if (unreadOthersCount > 0 && (isNearBottom || prevLastId == null)) {
+            onMarkRead(allMessages)
+        }
+    }
+    val isAnyOtherOnline = remember(group.memberUids, peerPresenceMap, me.userId, nowMs) {
+        group.memberUids.any { uid ->
+            uid != me.userId && ChatHelpers.isEffectivelyOnline(peerPresenceMap[uid], nowMs)
         }
     }
 
@@ -381,7 +397,8 @@ fun GroupChatPane(
                                     },
                                     onOpenEncryptedLightbox = onOpenEncryptedLightbox,
                                     onOpenEncryptedVideo = onOpenEncryptedVideo,
-                                    onOpenFile = onOpenFile
+                                    onOpenFile = onOpenFile,
+                                    isPeerOnline = isAnyOtherOnline
                                 )
                             }
                         }

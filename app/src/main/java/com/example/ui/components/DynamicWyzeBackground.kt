@@ -54,6 +54,8 @@ fun DynamicWyzeBackground(
         }
 
         VisualMode.BALANCED -> {
+            val topWave = androidx.compose.runtime.remember { Path() }
+            val bottomWave = androidx.compose.runtime.remember { Path() }
             Box(
                 modifier = modifier
                     .fillMaxSize()
@@ -62,7 +64,6 @@ fun DynamicWyzeBackground(
                         val w = size.width
                         val h = size.height
 
-                        // Subtle ambient dark-crimson glows matching 11.png edges
                         drawRect(
                             brush = Brush.radialGradient(
                                 colors = listOf(CrimsonWaveBright.copy(alpha = 0.24f), Color.Transparent),
@@ -78,11 +79,9 @@ fun DynamicWyzeBackground(
                             )
                         )
 
-                        // Delicate crimson silk wave ribbons
-                        val topWave = Path().apply {
-                            moveTo(-w * 0.1f, h * 0.06f)
-                            cubicTo(w * 0.22f, h * 0.16f, w * 0.36f, -h * 0.02f, w * 0.65f, h * 0.09f)
-                        }
+                        topWave.reset()
+                        topWave.moveTo(-w * 0.1f, h * 0.06f)
+                        topWave.cubicTo(w * 0.22f, h * 0.16f, w * 0.36f, -h * 0.02f, w * 0.65f, h * 0.09f)
                         drawPath(
                             path = topWave,
                             color = CrimsonWaveBright.copy(alpha = 0.26f),
@@ -94,10 +93,9 @@ fun DynamicWyzeBackground(
                             style = Stroke(width = 1.6.dp.toPx())
                         )
 
-                        val bottomWave = Path().apply {
-                            moveTo(w * 0.35f, h * 0.98f)
-                            cubicTo(w * 0.62f, h * 0.72f, w * 0.78f, h * 0.88f, w * 1.12f, h * 0.66f)
-                        }
+                        bottomWave.reset()
+                        bottomWave.moveTo(w * 0.35f, h * 0.98f)
+                        bottomWave.cubicTo(w * 0.62f, h * 0.72f, w * 0.78f, h * 0.88f, w * 1.12f, h * 0.66f)
                         drawPath(
                             path = bottomWave,
                             color = CrimsonWaveDeep.copy(alpha = 0.42f),
@@ -115,6 +113,8 @@ fun DynamicWyzeBackground(
         }
 
         VisualMode.APPEARANCE -> {
+            val topWave = androidx.compose.runtime.remember { Path() }
+            val bottomWave = androidx.compose.runtime.remember { Path() }
             val transition = rememberInfiniteTransition(label = "klyro_silk_wave")
             val phase by transition.animateFloat(
                 initialValue = 0f,
@@ -150,14 +150,13 @@ fun DynamicWyzeBackground(
                             )
                         )
 
-                        val topWave = Path().apply {
-                            moveTo(-w * 0.1f, h * 0.05f + sway)
-                            cubicTo(
-                                w * 0.22f + drift, h * 0.17f - sway,
-                                w * 0.40f, -h * 0.02f + sway,
-                                w * 0.72f, h * 0.10f - sway
-                            )
-                        }
+                        topWave.reset()
+                        topWave.moveTo(-w * 0.1f, h * 0.05f + sway)
+                        topWave.cubicTo(
+                            w * 0.22f + drift, h * 0.17f - sway,
+                            w * 0.40f, -h * 0.02f + sway,
+                            w * 0.72f, h * 0.10f - sway
+                        )
                         drawPath(
                             path = topWave,
                             color = CrimsonWaveBright.copy(alpha = 0.32f),
@@ -169,14 +168,13 @@ fun DynamicWyzeBackground(
                             style = Stroke(width = 1.8.dp.toPx())
                         )
 
-                        val bottomWave = Path().apply {
-                            moveTo(w * 0.28f, h * 1.0f)
-                            cubicTo(
-                                w * 0.58f - drift, h * 0.72f + sway,
-                                w * 0.78f, h * 0.89f - sway,
-                                w * 1.15f, h * 0.64f + sway
-                            )
-                        }
+                        bottomWave.reset()
+                        bottomWave.moveTo(w * 0.28f, h * 1.0f)
+                        bottomWave.cubicTo(
+                            w * 0.58f - drift, h * 0.72f + sway,
+                            w * 0.78f, h * 0.89f - sway,
+                            w * 1.15f, h * 0.64f + sway
+                        )
                         drawPath(
                             path = bottomWave,
                             color = CrimsonWaveDeep.copy(alpha = 0.50f),

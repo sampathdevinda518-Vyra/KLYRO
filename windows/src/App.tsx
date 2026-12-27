@@ -211,9 +211,9 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  // Clock tick for crisp online -> last seen & typing expiration
+  // Clock tick for crisp online -> last seen & typing expiration (30s avoids unnecessary full-tree re-renders)
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 5_000);
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(id);
   }, []);
 
@@ -488,12 +488,16 @@ export const App: React.FC = () => {
     );
   }, [authUser?.uid, activeThreadKind, activeThreadId]);
 
-  // Active 24h stories listener strictly for self + mutual friends
-  const mutualFriendUidsKey = authUser
-    ? friendships
-        .filter((f) => f.status === "ACCEPTED")
-        .map((f) => friendshipPeer(f, authUser.uid).uid)
-        .filter(Boolean)
+  // Active 24h stories listener for self + accepted mutual friends + active DM partners
+  const storyPeerUidsKey = authUser
+    ? Array.from(
+        new Set([
+          ...friendships
+            .filter((f) => f.status === "ACCEPTED")
+            .map((f) => friendshipPeer(f, authUser.uid).uid),
+          ...conversations.map((c) => peerOf(c, authUser.uid).uid)
+        ].filter((u) => Boolean(u) && u !== authUser.uid))
+      )
         .sort()
         .join(",")
     : "";
@@ -504,14 +508,14 @@ export const App: React.FC = () => {
       return;
     }
     purgeMyExpiredStories().catch(() => {});
-    const mutualUids = mutualFriendUidsKey ? mutualFriendUidsKey.split(",") : [];
+    const peerUids = storyPeerUidsKey ? storyPeerUidsKey.split(",") : [];
     return observeActiveStories(
       authUser.uid,
-      mutualUids,
+      peerUids,
       (grps) => setStoryGroups(grps),
       (msg) => showToast(msg)
     );
-  }, [authUser?.uid, profile?.userId, mutualFriendUidsKey]);
+  }, [authUser?.uid, profile?.userId, storyPeerUidsKey]);
 
   // Audio-only WebRTC voice call controller
   useEffect(() => {

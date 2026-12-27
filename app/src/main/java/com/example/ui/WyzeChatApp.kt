@@ -708,6 +708,7 @@ fun WyzeChatApp(
                             viewModel.sendGroupFile(context, uri, group, profile, reply)
                         },
                         onOpenEncryptedLightbox = viewModel::openEncryptedLightbox,
+                        peerPresenceMap = peerPresenceMap,
                         onOpenEncryptedVideo = { msg -> openEncryptedMediaFile(group.id, msg, true) },
                         onOpenFile = { msg -> openEncryptedMediaFile(group.id, msg, false) }
                     )
